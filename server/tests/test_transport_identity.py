@@ -77,7 +77,6 @@ async def test_stateful_two_connections_are_two_keys(mu, monkeypatch):
     assert len(_speakers(mu)) == 2
 
 
-@pytest.mark.xfail(strict=True, reason="stateless requests mint a speaker key per call")
 async def test_stateless_unnamed_reads_make_one_speaker_row(mu, monkeypatch):
     _login(monkeypatch)
     async with serve(stateless=True) as url:
@@ -91,7 +90,6 @@ async def test_stateless_unnamed_reads_make_one_speaker_row(mu, monkeypatch):
     assert rows[0][0].startswith("c-")
 
 
-@pytest.mark.xfail(strict=True, reason="stateless requests mint a speaker key per call")
 async def test_stateless_named_is_stable(mu, monkeypatch):
     _login(monkeypatch)
     async with serve(stateless=True) as url:
@@ -123,7 +121,6 @@ async def test_stateless_two_names_are_two_voices(mu, monkeypatch):
     assert sorted(n for _, n in _speakers(mu) if n) == ["mac", "win"]
 
 
-@pytest.mark.xfail(strict=True, reason="stateless requests mint a speaker key per call")
 async def test_stateless_nameless_tool_uses_last_announced_name(mu, monkeypatch):
     """kb_rooms carries no speaker. After this install announced itself as 'mac',
     a nameless call must land on mac's key — not a second identity beside it."""

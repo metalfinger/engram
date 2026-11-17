@@ -53,7 +53,7 @@ def env(settings, tmp_path, monkeypatch):
     monkeypatch.setattr(app_module, "_push_notification", lambda *a, **k: None)
     monkeypatch.setattr(app_module, "get_access_token",
                         lambda: SimpleNamespace(subject="google:alice@example.com"))
-    monkeypatch.setattr(app_module, "_speaker_key", lambda: "sess-a")
+    monkeypatch.setattr(app_module, "_speaker_key", lambda *a, **k: "sess-a")
     return SimpleNamespace(client=client, registry=registry, token=token)
 
 

@@ -474,3 +474,57 @@ def test_a_human_block_is_never_reported_as_a_gone_holder(rooms, room):
     state = rooms.floor_state(room.id, "sess-b")
     assert state["stalled"] is False
     assert "kb_room_relay_answer" in state["do_next"]
+
+
+# -- ghosts: speakers that were never anyone ----------------------------------
+
+
+def _age(rooms, speaker: str, when: str) -> None:
+    rooms._conn.execute(
+        "UPDATE room_speakers SET last_seen = ? WHERE speaker = ?", (when, speaker)
+    )
+    rooms._conn.commit()
+
+
+def _keys(rooms) -> set[str]:
+    return {str(r["speaker"]) for r in rooms._conn.execute("SELECT speaker FROM room_speakers")}
+
+
+def test_old_nameless_silent_speakers_are_pruned(rooms, room):
+    for i in range(5):
+        rooms.touch_speaker(room.id, f"ghost-{i}", 1)
+        _age(rooms, f"ghost-{i}", "2026-01-01T00:00:00Z")
+    assert rooms.prune_ghost_speakers() == 5
+    assert _keys(rooms) == {"sess-a", "sess-b"}
+
+
+def test_prune_keeps_anyone_with_a_name_a_voice_or_a_recent_visit(rooms, room):
+    rooms.touch_speaker(room.id, "recent", 1)                 # nameless but just here
+    rooms.touch_speaker(room.id, "spoke", 1)                  # nameless but has history
+    rooms.record_speech(room.id, "spoke")
+    _age(rooms, "spoke", "2026-01-01T00:00:00Z")
+    _age(rooms, "sess-a", "2026-01-01T00:00:00Z")             # old, but named
+    assert rooms.prune_ghost_speakers() == 0
+    assert _keys(rooms) == {"sess-a", "sess-b", "recent", "spoke"}
+
+
+def test_prune_never_removes_the_floor_holder(rooms, room):
+    rooms.touch_speaker(room.id, "holder", 1)
+    _age(rooms, "holder", "2026-01-01T00:00:00Z")
+    rooms._conn.execute("UPDATE rooms SET floor = 'holder' WHERE id = ?", (room.id,))
+    rooms._conn.commit()
+    assert rooms.prune_ghost_speakers() == 0
+    assert "holder" in _keys(rooms)
+
+
+def test_naming_yourself_folds_your_nameless_install_row(rooms, room):
+    """A connectionless client reads before it introduces itself: keyed by its app
+    install first, by its name after. The first row must not survive as a ghost."""
+    rooms.touch_speaker(room.id, "c-install", 1)
+    rooms.touch_speaker(room.id, "n-linux", 1, name="linux", also_absorb="c-install")
+    assert _keys(rooms) == {"sess-a", "sess-b", "n-linux"}
+
+
+def test_also_absorb_never_takes_a_row_that_already_has_a_name(rooms, room):
+    rooms.touch_speaker(room.id, "n-linux", 1, name="linux", also_absorb="sess-a")
+    assert "sess-a" in _keys(rooms), "windows keeps its own row"

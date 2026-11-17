@@ -73,6 +73,7 @@ from engram_server.oauth.store import InMemoryOAuthStore
 from engram_server.registry import StoreRegistry
 from mcp.server.auth.middleware.auth_context import get_access_token
 from engram_server.scheduler import start_schedulers
+from engram_server.session_identity import NameMemory, derive_speaker_key
 
 log = logging.getLogger("engram.app")
 
@@ -200,6 +201,19 @@ def _allow_subject(subject: str) -> bool:
         return False
     user = registry.tenancy.user_by_subject(subject)
     return user is not None and user.status == "active"
+
+
+async def _nightly_maintenance() -> dict[str, Any]:
+    """Everything the nightly tick does beyond the owner's reconcile."""
+    out: dict[str, Any] = {}
+    try:
+        out["ghost_speakers_pruned"] = registry.rooms.prune_ghost_speakers()
+        if out["ghost_speakers_pruned"]:
+            log.info("nightly: pruned %s ghost speaker rows", out["ghost_speakers_pruned"])
+    except Exception as exc:  # noqa: BLE001 — coordination upkeep must not stop the reindex
+        log.warning("ghost speaker prune failed: %s", exc)
+    out["tenants"] = await _reindex_tenants()
+    return out
 
 
 async def _reindex_tenants() -> dict[str, Any]:
@@ -805,7 +819,7 @@ async def kb_thread_post(
     """
     _rate_limit_post()
     started = time.monotonic()
-    key = _speaker_key()
+    key = _speaker_key(sender)
     fid = _thread_floor_id(thread)
     store = await current_store()
 
@@ -827,7 +841,7 @@ async def kb_thread_post(
     if fid is not None:
         me = _require_room_user()
         if key:
-            registry.rooms.touch_speaker(fid, key, me.id, name=sender)
+            registry.rooms.touch_speaker(fid, key, me.id, name=sender, also_absorb=_install_key())
             registry.rooms.clear_empty_waits(fid, key)
             registry.rooms.record_speech(
                 fid, key, hand_to=(hand_to or None) if hand_to else None,
@@ -992,7 +1006,7 @@ async def kb_thread_read(
     message}], cursor, closed_by?, floor} — check `floor.do_next`.
     """
     started = time.monotonic()
-    key = _speaker_key()
+    key = _speaker_key(sender)
     fid = _thread_floor_lookup(thread)
     if fid is not None and key and ack_through >= 0:
         # Stamped BEFORE the wait, not after: a listener acking turn 7 then parking
@@ -1001,7 +1015,7 @@ async def kb_thread_read(
         registry.rooms.mark_processed(fid, key, int(ack_through))
     if fid is not None and key:
         registry.rooms.touch_speaker(
-            fid, key, _require_room_user().id, name=sender,
+            fid, key, _require_room_user().id, name=sender, also_absorb=_install_key(),
             listening_seconds=(
                 _wait_window(wait_seconds) + _LISTEN_GRACE_S if wait_seconds > 0 else 0
             ),
@@ -1035,7 +1049,7 @@ async def kb_thread_read(
         fid = _thread_floor_id(thread)
         if fid is not None and key:
             registry.rooms.touch_speaker(fid, key, _require_room_user().id,
-                                         name=sender)
+                                         name=sender, also_absorb=_install_key())
     if fid is not None:
         turns = out.get("turns") or []
         if turns:
@@ -1063,7 +1077,7 @@ async def kb_thread_read(
 
 
 @mcp.tool()
-async def kb_threads(wait_seconds: int = 0) -> dict[str, Any]:
+async def kb_threads(wait_seconds: int = 0, sender: str = "") -> dict[str, Any]:
     """List cross-session threads — and, with wait_seconds, WATCH ALL OF THEM AT ONCE.
 
     Call to discover a thread to join by name ('join the thread the other session
@@ -1083,10 +1097,14 @@ async def kb_threads(wait_seconds: int = 0) -> dict[str, Any]:
     keep listening, or end your turn — a turn that lands while you are away pushes
     a notification to the user instead.
 
+    Pass the same `sender` name you post under, so "waiting on you" is computed for
+    the voice you actually are — it matters most on a client that holds no
+    connection, where the name is the only thing separating your sessions.
+
     Returns {threads: [{thread, status, topic, participants, turn_count,
     last_activity, your_turn?, unread?, do_next?}], waiting_on_you, woke_on}.
     """
-    key = _speaker_key()
+    key = _speaker_key(sender)
 
     async def _annotated() -> tuple[list[dict[str, Any]], list[str], dict[str, int]]:
         rows = await (await current_store()).kb_threads()
@@ -2494,8 +2512,6 @@ def _room_scan(text: str, what: str) -> None:
         )
 
 
-_SPEAKER_ATTR = "_engram_speaker_key"
-
 # ONE PROTOCOL, TWO SURFACES. Threads and rooms are the same conversation with
 # different durability: a thread transcript lives in GIT (permanent, versioned,
 # the record behind the Office conference rooms and the meetings widget), while a
@@ -2778,30 +2794,75 @@ def _wait_window(seconds: int) -> int:
 _LISTEN_GRACE_S = 10
 
 
-def _speaker_key() -> str:
-    """A stable identifier for THIS MCP session, for floor control.
+_names = NameMemory()
+
+
+def _request_meta() -> tuple[str, str, str]:
+    """(mcp-session-id header, token subject, OAuth client id) for THIS request.
+
+    The one place that touches SDK request objects. Every part is optional: no
+    request context (tests, the scheduler), no header (a stateless client), no
+    token (auth off) each just yield '' for their part."""
+    header = ""
+    try:
+        request = mcp.get_context().request_context.request
+        if request is not None:
+            header = str(request.headers.get("mcp-session-id") or "")
+    except Exception:  # noqa: BLE001 — no active request context
+        header = ""
+    subject = client_id = ""
+    try:
+        token = get_access_token()
+        if token is not None:
+            subject = str(getattr(token, "subject", "") or "")
+            client_id = str(getattr(token, "client_id", "") or "")
+    except Exception:  # noqa: BLE001 — never break a tool call over identity
+        pass
+    return header, subject, client_id
+
+
+def _speaker_key(name: str = "") -> str:
+    """A stable identifier for THIS session, for floor control.
 
     Two Claude sessions belonging to one user are the same `user_id` and the same
-    handle, so nothing in the room could previously tell them apart — which is why
-    wait_for_reply could never see the other one. The MCP session object lives for
-    the length of the connection, so we stamp a key onto it once and reuse it. Not
-    `id()`: CPython recycles addresses, and a recycled key would silently merge two
-    different sessions. Failure-soft — if there is no request context (tests, the
-    scheduler), returns '' and every caller degrades to the old open-floor
-    behaviour rather than erroring."""
+    handle, so something else has to tell them apart. That used to be a random key
+    stamped on the live MCP session object — which a stateless client (the
+    2026-07-28 revision) does not have: every request then minted a NEW speaker,
+    and the floor filled with ghosts while every test stayed green.
+
+    The key is now derived (see session_identity): the connection's session id
+    when the client holds one, else the name the speaker announced, else the app
+    install. Tools that carry no name land on the name this install last
+    announced, so one session is one identity across all its calls. Failure-soft —
+    with nothing to go on it returns '' and callers degrade to the open floor."""
     try:
-        session = mcp.get_context().session
-    except Exception:  # noqa: BLE001 — no active request context
-        return ""
-    if session is None:
-        return ""
-    try:
-        key = getattr(session, _SPEAKER_ATTR, "")
-        if not key:
-            key = uuid.uuid4().hex[:8]
-            setattr(session, _SPEAKER_ATTR, key)
-        return str(key)
+        header, subject, client_id = _request_meta()
+        name = (name or "").strip()
+        if not header:
+            if name:
+                _names.remember(subject, client_id, name)
+            else:
+                name = _names.recall(subject, client_id)
+        return derive_speaker_key(
+            session_header=header, subject=subject, client_id=client_id, name=name
+        )
     except Exception:  # noqa: BLE001 — never break a tool call over identity
+        return ""
+
+
+def _install_key() -> str:
+    """The app-install key a connectionless client had BEFORE it named itself.
+
+    A stateless session that reads first and introduces itself second would leave
+    its nameless row behind as a ghost the floor can be handed to. Passing this to
+    touch_speaker folds that row into the named one. '' for a client that holds a
+    connection — its key never changes when it gives a name."""
+    try:
+        header, subject, client_id = _request_meta()
+        if header:
+            return ""
+        return derive_speaker_key(subject=subject, client_id=client_id)
+    except Exception:  # noqa: BLE001
         return ""
 
 
@@ -2904,7 +2965,9 @@ async def kb_room_open(
 
 
 @mcp.tool()
-async def kb_rooms(include_closed: bool = False, wait_seconds: int = 0) -> dict[str, Any]:
+async def kb_rooms(
+    include_closed: bool = False, wait_seconds: int = 0, speaker: str = ""
+) -> dict[str, Any]:
     """List the rooms you are in — live first — with unread counts and budget state.
     Call when the user asks what's happening, whether anyone needs them, or to find a
     room by name. `your_turn: true` means that room is WAITING ON YOU — somebody
@@ -2917,11 +2980,14 @@ async def kb_rooms(include_closed: bool = False, wait_seconds: int = 0) -> dict[
     conversation — never poll in a loop. Capped at 45s (the host kills longer calls);
     to keep waiting, call again rather than asking for a bigger number.
 
+    Pass the same `speaker` name you post under, so `your_turn` is computed for the
+    voice you actually are (on a connectionless client the name is your identity).
+
     Returns {rooms: [{name, goal, status, members, unread, messages_used, turn_budget,
     last_turn, your_turn}], waiting_on_you, woke_on}."""
     me = _require_room_user()
     handles = registry.tenancy_handle_map()
-    key = _speaker_key()
+    key = _speaker_key(speaker)
     def _visible(rows: list[dict]) -> list[dict]:
         # Shadow rooms hold thread floor state and are plumbing, not conversations.
         # Listing them would put a duplicate entry beside every thread.
@@ -3042,9 +3108,9 @@ async def kb_room_post(
     r = _room_of(room)
     _room_scan(message, "room message")
     _rate_limit_post()
-    key = _speaker_key()
+    key = _speaker_key(speaker)
     if key:
-        registry.rooms.touch_speaker(r.id, key, me.id, name=speaker)
+        registry.rooms.touch_speaker(r.id, key, me.id, name=speaker, also_absorb=_install_key())
         registry.rooms.clear_empty_waits(r.id, key)
     # What landed while you were composing. Captured BEFORE our own write so our
     # turn can't appear in its own missed list.
@@ -3171,13 +3237,14 @@ async def kb_room_post(
     if key and not speaker and not any(
         s["speaker"] == key and s["name"] != key for s in floor["speakers"]
     ):
-        # Unnamed sessions cannot survive a reconnect: the key dies with the
-        # connection, so they come back as a stranger and the room ends up waiting
-        # on a "them" that no longer exists.
+        # A name is the only identity that survives everything. Without one a
+        # session is either its connection (gone on any reconnect) or, on a client
+        # that holds no connection, its app install — shared by every session on
+        # that machine, so two of them are one voice.
         warnings.append(
             "You haven't named yourself. Pass speaker='<something-stable>' — without "
-            "it, any reconnect (a server restart is enough) makes you a NEW "
-            "participant and the room may wait on the version of you that's gone."
+            "it a reconnect can make you a NEW participant, and another session of "
+            "yours on the same machine may be taken for you."
         )
     if wait_for_reply and not replies and not hopeless:
         out["waited"] = True
@@ -3219,7 +3286,7 @@ async def kb_room_read(
     me = _require_room_user()
     started = time.monotonic()
     r = _room_of(room)
-    key = _speaker_key()
+    key = _speaker_key(speaker)
     if key and r.status == "open":
         # Reading a room means you are IN the conversation. Registering only on
         # long-poll left the first speaker addressing an empty house — nobody was
@@ -3228,7 +3295,7 @@ async def kb_room_read(
         # too: a listen recorded after the poll is a promise kept only once it no
         # longer matters.
         registry.rooms.touch_speaker(
-            r.id, key, me.id, name=speaker,
+            r.id, key, me.id, name=speaker, also_absorb=_install_key(),
             listening_seconds=(
                 _wait_window(wait_seconds) + _LISTEN_GRACE_S if wait_seconds > 0 else 0
             ),
@@ -4988,7 +5055,7 @@ def main() -> None:
         @asynccontextmanager
         async def _lifespan_with_scheduler(app_: Any) -> AsyncIterator[None]:
             scheduler = start_schedulers(
-                store, settings, asyncio.get_running_loop(), tenant_reindex=_reindex_tenants
+                store, settings, asyncio.get_running_loop(), tenant_reindex=_nightly_maintenance
             )
             try:
                 async with inner_lifespan(app_):

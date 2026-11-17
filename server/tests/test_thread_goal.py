@@ -37,7 +37,7 @@ def _login(monkeypatch):
 
 
 def _as_session(monkeypatch, key):
-    monkeypatch.setattr(app_module, "_speaker_key", lambda: key)
+    monkeypatch.setattr(app_module, "_speaker_key", lambda *a, **k: key)
 
 
 @pytest.mark.asyncio

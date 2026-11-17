@@ -38,7 +38,7 @@ def _login(monkeypatch, email="alice@example.com"):
 
 
 def _as_session(monkeypatch, key):
-    monkeypatch.setattr(app_module, "_speaker_key", lambda: key)
+    monkeypatch.setattr(app_module, "_speaker_key", lambda *a, **k: key)
 
 
 async def _stall(mu, monkeypatch, room_name):
