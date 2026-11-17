@@ -10,7 +10,7 @@ because he is reachable in two places and should answer from whichever he is in.
 from types import SimpleNamespace
 
 import pytest
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
@@ -39,7 +39,7 @@ def env(settings, tmp_path, monkeypatch):
     inv = registry.tenancy.create_invite("alice@example.com")
     registry.tenancy.accept_invite(inv.token, "alice", "alice@example.com",
                                    "google", "google:alice@example.com")
-    mcp = FastMCP("d")
+    mcp = MCPServer("d")
     dash = register_dashboard(mcp, mu, registry, {"google": FakeIdP()})
     app = Starlette(routes=mcp._custom_starlette_routes)
     client = TestClient(app, base_url="https://testserver")
@@ -53,7 +53,7 @@ def env(settings, tmp_path, monkeypatch):
     monkeypatch.setattr(app_module, "_push_notification", lambda *a, **k: None)
     monkeypatch.setattr(app_module, "get_access_token",
                         lambda: SimpleNamespace(subject="google:alice@example.com"))
-    monkeypatch.setattr(app_module, "_speaker_key", lambda: "sess-a")
+    monkeypatch.setattr(app_module, "_speaker_key", lambda *a, **k: "sess-a")
     return SimpleNamespace(client=client, registry=registry, token=token)
 
 

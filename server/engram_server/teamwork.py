@@ -373,10 +373,16 @@ class RoomStore:
 
     def touch_speaker(
         self, room_id: int, speaker: str, user_id: int, *, name: str = "",
-        listening_seconds: int = 0,
+        listening_seconds: int = 0, also_absorb: str = "",
     ) -> None:
         """Register/refresh a speaker in a room. `listening_seconds` > 0 marks them
-        as actively listening until that many seconds from now."""
+        as actively listening until that many seconds from now.
+
+        `also_absorb` is the key this same session had before it gave a name — a
+        connectionless client is keyed by its app install until it introduces
+        itself, then by the name. Its nameless row takes the name here, so the
+        same-name fold below carries its history across and deletes it, rather
+        than leaving a ghost the floor can be handed to."""
         speaker = (speaker or "").strip()
         if not speaker:
             return
@@ -388,7 +394,14 @@ class RoomStore:
                 dt.datetime.now(dt.timezone.utc)
                 + dt.timedelta(seconds=min(600, listening_seconds))
             ).strftime("%Y-%m-%dT%H:%M:%SZ")
+        also_absorb = (also_absorb or "").strip()
         with self._lock:
+            if name and also_absorb and also_absorb != speaker:
+                self._conn.execute(
+                    "UPDATE room_speakers SET name = ? WHERE room_id = ? AND speaker = ? "
+                    "AND user_id = ? AND name = ''",
+                    (name, room_id, also_absorb, user_id),
+                )
             self._conn.execute(
                 "INSERT INTO room_speakers (room_id, speaker, user_id, name, first_seen, "
                 "last_seen, listening_until) VALUES (?, ?, ?, ?, ?, ?, ?) "
@@ -402,6 +415,34 @@ class RoomStore:
                 self._absorb_duplicates_locked(room_id, speaker, name)
             self._claim_open_floor_locked(room_id, speaker)
             self._conn.commit()
+
+    def prune_ghost_speakers(self, older_than_hours: int = 24) -> int:
+        """Delete speakers that arrived once, never gave a name, and never spoke.
+
+        A client that reconnects for every read and passes no name leaves one row
+        per connection: 471 of them on a single parked thread in one week,
+        observed live. Nothing can absorb them (there is no name to match on) and
+        nothing ever revisits them, so they sit in every floor the room returns —
+        tokens spent on speakers that were never anyone.
+
+        Only rows that carry no history are removed: no name, never spoke, not
+        seen for `older_than_hours`, and not holding the floor or a pending human
+        question. A row that ever said anything is somebody's speaking record and
+        stays. Returns how many were removed."""
+        cutoff = (
+            dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=max(1, older_than_hours))
+        ).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with self._lock:
+            cur = self._conn.execute(
+                "DELETE FROM room_speakers WHERE name = '' AND last_spoke = '' "
+                "AND last_seen < ? "
+                "AND speaker NOT IN (SELECT floor FROM rooms WHERE id = room_speakers.room_id) "
+                "AND speaker NOT IN (SELECT awaiting_human_for FROM rooms "
+                "WHERE id = room_speakers.room_id)",
+                (cutoff,),
+            )
+            self._conn.commit()
+            return int(cur.rowcount or 0)
 
     def _absorb_duplicates_locked(self, room_id: int, speaker: str, name: str) -> None:
         """Fold older rows carrying the same NAME into this one.

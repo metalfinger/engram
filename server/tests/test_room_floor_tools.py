@@ -39,7 +39,7 @@ def _login(monkeypatch, email="alice@example.com"):
 
 def _as_session(monkeypatch, key):
     """Pretend this tool call arrives on MCP session `key`."""
-    monkeypatch.setattr(app_module, "_speaker_key", lambda: key)
+    monkeypatch.setattr(app_module, "_speaker_key", lambda *a, **k: key)
 
 
 @pytest.mark.asyncio

@@ -9,7 +9,7 @@ Mac session spent an afternoon on a stale SKILL.md.
 from types import SimpleNamespace
 
 import pytest
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
@@ -37,7 +37,7 @@ def env(settings, tmp_path):
     inv = registry.tenancy.create_invite("alice@example.com")
     registry.tenancy.accept_invite(inv.token, "alice", "alice@example.com",
                                    "google", "google:alice@example.com")
-    mcp = FastMCP("d")
+    mcp = MCPServer("d")
     dash = register_dashboard(mcp, mu, registry, {"google": FakeIdP()})
     app = Starlette(routes=mcp._custom_starlette_routes)
     client = TestClient(app, base_url="https://testserver")
@@ -114,7 +114,7 @@ def test_setup_page_html_mentions_kb_setup_machine(settings, tmp_path):
     about the CONTENT rather than the session plumbing."""
     from types import SimpleNamespace
 
-    from mcp.server.fastmcp import FastMCP
+    from mcp.server.mcpserver import MCPServer
     from starlette.applications import Starlette
     from starlette.testclient import TestClient
 
@@ -138,7 +138,7 @@ def test_setup_page_html_mentions_kb_setup_machine(settings, tmp_path):
     inv = registry.tenancy.create_invite("alice@example.com")
     registry.tenancy.accept_invite(inv.token, "alice", "alice@example.com",
                                    "google", "google:alice@example.com")
-    mcp = FastMCP("d")
+    mcp = MCPServer("d")
     dash = register_dashboard(mcp, mu, registry, {"google": _IdP()})
     client = TestClient(Starlette(routes=mcp._custom_starlette_routes),
                         base_url="https://testserver")

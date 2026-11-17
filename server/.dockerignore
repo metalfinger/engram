@@ -1,0 +1,6 @@
+.venv
+**/__pycache__
+tests
+.env
+*.pyc
+engram_server/explorer/assets/limezu

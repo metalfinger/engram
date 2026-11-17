@@ -7,7 +7,7 @@ from __future__ import annotations
 import asyncio
 
 import pytest
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 
 from engram_server.app_widget import (
     APP_HTML,
@@ -165,24 +165,24 @@ def test_html_has_one_esc_and_one_avatar_helper() -> None:
 
 
 def test_register_off_no_resource(settings: Settings) -> None:
-    mcp = FastMCP("test-app-off")
+    mcp = MCPServer("test-app-off")
     register_app_widget(mcp, settings)
     resources = asyncio.run(mcp.list_resources())
     assert not any(str(r.uri) == APP_URI for r in resources)
 
 
 def test_register_on_resource_present_with_meta(widget_settings: Settings) -> None:
-    mcp = FastMCP("test-app-on")
+    mcp = MCPServer("test-app-on")
     register_app_widget(mcp, widget_settings)
     resources = asyncio.run(mcp.list_resources())
     match = [r for r in resources if str(r.uri) == APP_URI]
     assert len(match) == 1
-    assert match[0].mimeType == APP_MIME
+    assert match[0].mime_type == APP_MIME
     assert match[0].meta == app_resource_meta()
 
 
 async def test_registered_resource_serves_html(widget_settings: Settings) -> None:
-    mcp = FastMCP("test-app-serve")
+    mcp = MCPServer("test-app-serve")
     register_app_widget(mcp, widget_settings)
     contents = await mcp.read_resource(APP_URI)
     body = "".join(c.content for c in contents)

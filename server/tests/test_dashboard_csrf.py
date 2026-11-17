@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
@@ -33,7 +33,7 @@ def client(settings, tmp_path):
         "tenancy_db_path": str(tmp_path / "engram.db"),
         "dashboard_session_secret": "x" * 40,
     })
-    mcp = FastMCP("test-dash")
+    mcp = MCPServer("test-dash")
     register_dashboard(mcp, mu, StoreRegistry(mu), {"google": FakeIdP()})
     app = Starlette(routes=mcp._custom_starlette_routes)
     # https base_url so the Secure state cookie is retained + resent (prod is always

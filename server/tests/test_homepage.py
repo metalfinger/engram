@@ -8,7 +8,7 @@ routes.py registers separately.
 
 from __future__ import annotations
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
@@ -19,7 +19,7 @@ SETTINGS = Settings(public_url="https://engram.metalfinger.xyz")
 
 
 def _client(settings: Settings) -> TestClient:
-    mcp = FastMCP("test-homepage")
+    mcp = MCPServer("test-homepage")
     register_homepage(mcp, settings)
     app = Starlette(routes=mcp._custom_starlette_routes)
     return TestClient(app)

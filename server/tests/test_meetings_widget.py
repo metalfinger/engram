@@ -56,23 +56,23 @@ def test_mime_constant() -> None:
 
 
 def test_register_off_no_resource() -> None:
-    from mcp.server.fastmcp import FastMCP
+    from mcp.server.mcpserver import MCPServer
 
-    mcp = FastMCP("test-off")
+    mcp = MCPServer("test-off")
     register_meetings_widget(mcp, False)
     resources = asyncio.run(mcp.list_resources())
     assert not any(str(r.uri) == MEETINGS_URI for r in resources)
 
 
 def test_register_on_resource_present_with_meta() -> None:
-    from mcp.server.fastmcp import FastMCP
+    from mcp.server.mcpserver import MCPServer
 
-    mcp = FastMCP("test-on")
+    mcp = MCPServer("test-on")
     register_meetings_widget(mcp, True)
     resources = asyncio.run(mcp.list_resources())
     match = [r for r in resources if str(r.uri) == MEETINGS_URI]
     assert len(match) == 1
-    assert match[0].mimeType == MEETINGS_MIME
+    assert match[0].mime_type == MEETINGS_MIME
     assert match[0].meta == meetings_resource_meta()
 
 

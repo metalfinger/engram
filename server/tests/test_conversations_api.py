@@ -59,9 +59,9 @@ def test_needs_a_token(mu, client):
 
 @pytest.mark.asyncio
 async def test_an_active_thread_appears_with_holder_and_last_turns(mu, client, monkeypatch):
-    monkeypatch.setattr(app_module, "_speaker_key", lambda: "sess-a")
+    monkeypatch.setattr(app_module, "_speaker_key", lambda *a, **k: "sess-a")
     await app_module.kb_thread_post("panel-test", "windows", "first turn")
-    monkeypatch.setattr(app_module, "_speaker_key", lambda: "sess-b")
+    monkeypatch.setattr(app_module, "_speaker_key", lambda *a, **k: "sess-b")
     await app_module.kb_thread_read("panel-test", sender="mac")
     await app_module.kb_thread_post("panel-test", "mac",
                                     "second turn " + "x" * 400)
@@ -79,7 +79,7 @@ async def test_an_active_thread_appears_with_holder_and_last_turns(mu, client, m
 async def test_shadow_rooms_never_leak_as_rooms(mu, client, monkeypatch):
     """A thread must appear ONCE, in threads — its shadow room is plumbing, and
     leaking it as a room would put a duplicate beside every thread."""
-    monkeypatch.setattr(app_module, "_speaker_key", lambda: "sess-a")
+    monkeypatch.setattr(app_module, "_speaker_key", lambda *a, **k: "sess-a")
     await app_module.kb_thread_post("no-leak", "windows", "hello")
     out = _get(client)
     assert all(not r["name"].startswith("thread--") for r in out["rooms"])
@@ -88,7 +88,7 @@ async def test_shadow_rooms_never_leak_as_rooms(mu, client, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_a_closed_thread_is_noise_and_omitted(mu, client, monkeypatch):
-    monkeypatch.setattr(app_module, "_speaker_key", lambda: "sess-a")
+    monkeypatch.setattr(app_module, "_speaker_key", lambda *a, **k: "sess-a")
     await app_module.kb_thread_post("done-thread", "windows", "over")
     await app_module.kb_thread_post("done-thread", "windows", "bye", close=True)
     out = _get(client)

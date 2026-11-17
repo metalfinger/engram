@@ -27,7 +27,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from mcp.server.fastmcp import FastMCP
+    from mcp.server.mcpserver import MCPServer
 
     from engram_server.kbstore import KBStore
 
@@ -67,7 +67,7 @@ def meetings_app_tool_meta(enabled: bool) -> dict | None:
     return {"ui": {"visibility": ["app"]}} if enabled else None
 
 
-def register_meetings_widget(mcp: "FastMCP", enabled: bool) -> None:
+def register_meetings_widget(mcp: "MCPServer", enabled: bool) -> None:
     """Register the ui:// resource when the widget flag is on; a no-op when off."""
     if not enabled:
         return

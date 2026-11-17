@@ -11,7 +11,7 @@ import asyncio
 import json
 
 import pytest
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 
 from engram_server.config import Settings
 from engram_server.kbstore import KBStore
@@ -132,7 +132,7 @@ def test_summary_handles_empty_payload() -> None:
 
 
 def test_register_off_no_resources_or_tools() -> None:
-    mcp = FastMCP("test-office-off")
+    mcp = MCPServer("test-office-off")
     settings = Settings(_env_file=None, widget=False)
 
     class _StubStore:
@@ -157,29 +157,29 @@ def _widget_settings(settings: Settings) -> Settings:
 
 
 def test_register_on_wires_html_resource(settings: Settings, store: KBStore) -> None:
-    mcp = FastMCP("test-office-on")
+    mcp = MCPServer("test-office-on")
     register_office_widget(mcp, _widget_settings(settings), store)
     resources = asyncio.run(mcp.list_resources())
     match = [r for r in resources if str(r.uri) == OFFICE_URI]
     assert len(match) == 1
-    assert match[0].mimeType == OFFICE_MIME
+    assert match[0].mime_type == OFFICE_MIME
     assert match[0].meta == office_resource_meta()
 
 
 def test_register_on_wires_floor_art_sub_resources(settings: Settings, store: KBStore) -> None:
-    mcp = FastMCP("test-office-art")
+    mcp = MCPServer("test-office-art")
     register_office_widget(mcp, _widget_settings(settings), store)
     resources = {str(r.uri): r for r in asyncio.run(mcp.list_resources())}
-    assert resources[OFFICE_BACK_URI].mimeType == "image/png"
-    assert resources[OFFICE_FRONT_URI].mimeType == "image/png"
-    assert resources[OFFICE_MANIFEST_URI].mimeType == "application/json"
+    assert resources[OFFICE_BACK_URI].mime_type == "image/png"
+    assert resources[OFFICE_FRONT_URI].mime_type == "image/png"
+    assert resources[OFFICE_MANIFEST_URI].mime_type == "application/json"
 
 
 def test_back_png_resource_serves_raw_bake_bytes(settings: Settings, store: KBStore) -> None:
     # FastMCP.read_resource() hands back the resource function's raw return value
     # (base64 blob-encoding happens one layer down, in the lowlevel protocol
     # handler) — so a bytes-returning resource must round-trip the exact PNG bytes.
-    mcp = FastMCP("test-office-back")
+    mcp = MCPServer("test-office-back")
     register_office_widget(mcp, _widget_settings(settings), store)
     contents = asyncio.run(mcp.read_resource(OFFICE_BACK_URI))
     on_disk = (_FLOOR_DIR / "office_back.png").read_bytes()
@@ -189,7 +189,7 @@ def test_back_png_resource_serves_raw_bake_bytes(settings: Settings, store: KBSt
 
 
 def test_manifest_resource_serves_valid_json_with_desks(settings: Settings, store: KBStore) -> None:
-    mcp = FastMCP("test-office-manifest")
+    mcp = MCPServer("test-office-manifest")
     register_office_widget(mcp, _widget_settings(settings), store)
     contents = asyncio.run(mcp.read_resource(OFFICE_MANIFEST_URI))
     body = "".join(c.content for c in contents)
@@ -202,7 +202,7 @@ def test_manifest_resource_serves_valid_json_with_desks(settings: Settings, stor
 
 
 def test_registered_tools_carry_expected_meta(settings: Settings, store: KBStore) -> None:
-    mcp = FastMCP("test-office-tools")
+    mcp = MCPServer("test-office-tools")
     register_office_widget(mcp, _widget_settings(settings), store)
     tools = {t.name: t for t in asyncio.run(mcp.list_tools())}
     assert tools["kb_office"].meta == office_tool_meta(True)
@@ -211,15 +211,15 @@ def test_registered_tools_carry_expected_meta(settings: Settings, store: KBStore
         assert (tools[name].description or "").strip(), name
 
 
-async def _call_tool_json(mcp: FastMCP, name: str, args: dict | None = None) -> dict:
+async def _call_tool_json(mcp: MCPServer, name: str, args: dict | None = None) -> dict:
     result = await mcp.call_tool(name, args or {})
-    # This SDK version returns (content_list, structured_content) — the structured
-    # dict is the direct value, no text-parsing needed. Fall back to parsing the
-    # text content for SDK versions that return a bare content list instead.
-    if isinstance(result, tuple):
-        _content, structured = result
-        return structured
-    text = next(c.text for c in result if c.type == "text")
+    # mcp 2.x returns a CallToolResult. The structured dict is the direct value;
+    # fall back to the text block for a tool that declares no structured output.
+    assert not result.is_error, result.content
+    if result.structured_content is not None:
+        sc = result.structured_content
+        return sc["result"] if set(sc) == {"result"} else sc
+    text = next(c.text for c in result.content if c.type == "text")
     return json.loads(text)
 
 
@@ -227,7 +227,7 @@ async def test_kb_office_returns_compact_summary_end_to_end(settings: Settings, 
     await store.kb_presence("s1", name="tower/aeos", status="working", project="aeos")
     await store.kb_thread_post("ask-hiren", "s1", "@hiren: ship it or hold?")
 
-    mcp = FastMCP("test-kb-office")
+    mcp = MCPServer("test-kb-office")
     register_office_widget(mcp, _widget_settings(settings), store)
     data = await _call_tool_json(mcp, "kb_office")
 
@@ -242,7 +242,7 @@ async def test_kb_office_returns_compact_summary_end_to_end(settings: Settings, 
 async def test_office_state_returns_full_render_payload(settings: Settings, store: KBStore) -> None:
     await store.kb_presence("s2", name="lap/engram", status="idle", project="engram")
 
-    mcp = FastMCP("test-office-state")
+    mcp = MCPServer("test-office-state")
     register_office_widget(mcp, _widget_settings(settings), store)
     data = await _call_tool_json(mcp, "office_state")
 
@@ -252,7 +252,7 @@ async def test_office_state_returns_full_render_payload(settings: Settings, stor
 
 async def test_needs_hiren_clears_once_hiren_replies(settings: Settings, store: KBStore) -> None:
     await store.kb_thread_post("ask-room", "s1", "@hiren: which one?")
-    mcp = FastMCP("test-office-clear")
+    mcp = MCPServer("test-office-clear")
     register_office_widget(mcp, _widget_settings(settings), store)
     before = await _call_tool_json(mcp, "kb_office")
     assert before["needs_hiren"] is True

@@ -13,7 +13,7 @@ import datetime as dt
 import subprocess
 from pathlib import Path
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
@@ -25,7 +25,7 @@ GITHUB = "https://github.com/metalfinger/engram.git"
 
 
 def _client(settings: Settings) -> TestClient:
-    mcp = FastMCP("test-office")
+    mcp = MCPServer("test-office")
     register_explorer(mcp, settings)
     app = Starlette(routes=mcp._custom_starlette_routes)
     return TestClient(app)
@@ -526,7 +526,7 @@ def _client_store(settings: Settings):
     from engram_server.kbstore import KBStore
 
     store = KBStore(settings)
-    mcp = FastMCP("test-office")
+    mcp = MCPServer("test-office")
     register_explorer(mcp, settings, store)
     app = Starlette(routes=mcp._custom_starlette_routes)
     return TestClient(app)

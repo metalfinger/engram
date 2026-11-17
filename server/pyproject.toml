@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Engram — kb_* MCP server + transparency explorer over the brain OKF bundle"
 requires-python = ">=3.11"
 dependencies = [
-    "mcp>=1.2",
+    "mcp>=2.3,<3",
     "anyio>=4.4",
     "pydantic-settings>=2.4",
     "PyYAML>=6.0.1",

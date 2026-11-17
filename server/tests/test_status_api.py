@@ -58,9 +58,9 @@ def _status(client):
 
 @pytest.mark.asyncio
 async def test_a_waiting_turn_shows_up_without_the_shadow_prefix(mu, client, monkeypatch):
-    monkeypatch.setattr(app_module, "_speaker_key", lambda: "sess-a")
+    monkeypatch.setattr(app_module, "_speaker_key", lambda *a, **k: "sess-a")
     await app_module.kb_thread_post("status-check", "windows", "over to you")
-    monkeypatch.setattr(app_module, "_speaker_key", lambda: "sess-b")
+    monkeypatch.setattr(app_module, "_speaker_key", lambda *a, **k: "sess-b")
     # mac reads and claims the open floor, then goes off to work (not listening):
     # a turn is now waiting on this machine with nobody parked to take it.
     await app_module.kb_thread_read("status-check", sender="mac")
@@ -81,9 +81,9 @@ async def test_a_waiting_turn_shows_up_without_the_shadow_prefix(mu, client, mon
 async def test_a_parked_holder_is_not_nagged_about(mu, client, monkeypatch):
     """A holder inside a long-poll will wake itself — the bus covers rung one of
     the ladder, so the checkpoint saying it too would just be noise."""
-    monkeypatch.setattr(app_module, "_speaker_key", lambda: "sess-a")
+    monkeypatch.setattr(app_module, "_speaker_key", lambda *a, **k: "sess-a")
     await app_module.kb_thread_post("parked-holder", "windows", "over to you")
-    monkeypatch.setattr(app_module, "_speaker_key", lambda: "sess-b")
+    monkeypatch.setattr(app_module, "_speaker_key", lambda *a, **k: "sess-b")
     await app_module.kb_thread_read("parked-holder", sender="mac")
 
     fid = app_module._thread_floor_id("parked-holder")
@@ -104,13 +104,13 @@ async def test_a_closed_thread_stops_claiming_turns(mu, client, monkeypatch):
     thread closed the night before. The shadow room outlived its thread, so the
     last floor-holder read as a waiting turn on every prompt, forever. The room
     dies with the thread now."""
-    monkeypatch.setattr(app_module, "_speaker_key", lambda: "sess-a")
+    monkeypatch.setattr(app_module, "_speaker_key", lambda *a, **k: "sess-a")
     await app_module.kb_thread_post("ghost-turn", "windows", "over to you")
-    monkeypatch.setattr(app_module, "_speaker_key", lambda: "sess-b")
+    monkeypatch.setattr(app_module, "_speaker_key", lambda *a, **k: "sess-b")
     await app_module.kb_thread_read("ghost-turn", sender="mac")
     assert any(e.startswith("ghost-turn") for e in _status(client)["your_turn"]),         "live thread: listed"
 
-    monkeypatch.setattr(app_module, "_speaker_key", lambda: "sess-a")
+    monkeypatch.setattr(app_module, "_speaker_key", lambda *a, **k: "sess-a")
     await app_module.kb_thread_post("ghost-turn", "windows", "done here", close=True)
     out = _status(client)
     assert not any(e.startswith("ghost-turn") for e in out["your_turn"]), (
@@ -123,9 +123,9 @@ async def test_a_long_gone_holder_is_abandoned_not_your_turn(mu, client, monkeyp
     """Field case: two vibechk rooms abandoned on 18 Aug read as "⏳ your turn"
     until 24 Aug. Six days of a false imperative teaches the reader to ignore
     the one segment that must never become ignorable. Same fact, honest bucket."""
-    monkeypatch.setattr(app_module, "_speaker_key", lambda: "sess-a")
+    monkeypatch.setattr(app_module, "_speaker_key", lambda *a, **k: "sess-a")
     await app_module.kb_thread_post("gone-holder", "windows", "over to you")
-    monkeypatch.setattr(app_module, "_speaker_key", lambda: "sess-b")
+    monkeypatch.setattr(app_module, "_speaker_key", lambda *a, **k: "sess-b")
     await app_module.kb_thread_read("gone-holder", sender="mac")  # mac now holds
 
     out = _status(client)

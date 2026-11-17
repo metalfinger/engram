@@ -9,7 +9,7 @@ dashboard secret exists, i.e. a pre-account single-user deployment).
 
 from __future__ import annotations
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
@@ -20,7 +20,7 @@ SECRET = "x" * 32
 
 
 def _client(settings) -> TestClient:
-    mcp = FastMCP("test-one-door")
+    mcp = MCPServer("test-one-door")
     register_explorer(mcp, settings)
     app = Starlette(routes=mcp._custom_starlette_routes)
     return TestClient(app)
@@ -158,12 +158,12 @@ def test_oauth_state_cookie_spans_both_hostnames(settings):
         "public_url": "https://engram.metalfinger.xyz",
         "explorer_url": "https://brain.metalfinger.xyz",
     })
-    from mcp.server.fastmcp import FastMCP
+    from mcp.server.mcpserver import MCPServer
     from starlette.applications import Starlette
     from starlette.testclient import TestClient
     from engram_server.dashboard import register_dashboard
 
-    mcp = FastMCP("od")
+    mcp = MCPServer("od")
     register_dashboard(mcp, s, StoreRegistry(s), {"google": FakeIdP()})
     client = TestClient(Starlette(routes=mcp._custom_starlette_routes),
                         base_url="https://brain.metalfinger.xyz")
@@ -177,7 +177,7 @@ def test_oauth_state_cookie_spans_both_hostnames(settings):
 def test_multiuser_registers_no_explorer_pages(settings):
     """ONE WEB APP: with human_pages=False (multi-user prod) the explorer's pages
     and APIs do not exist — no redirects, no second UI. Only /share/* survives."""
-    mcp = FastMCP("test-one-web")
+    mcp = MCPServer("test-one-web")
     register_explorer(mcp, settings.model_copy(update={"dev_no_access": True}),
                       human_pages=False)
     paths = sorted({r.path for r in mcp._custom_starlette_routes})
@@ -185,7 +185,7 @@ def test_multiuser_registers_no_explorer_pages(settings):
 
 
 def test_single_user_keeps_the_full_explorer(settings):
-    mcp = FastMCP("test-single")
+    mcp = MCPServer("test-single")
     register_explorer(mcp, settings.model_copy(update={"dev_no_access": True}),
                       human_pages=True)
     paths = {r.path for r in mcp._custom_starlette_routes}

@@ -3,7 +3,7 @@
 from types import SimpleNamespace
 
 import pytest
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
@@ -53,7 +53,7 @@ def test_signup_still_enforces_handle_rules(settings, tmp_path):
 
 def _client(settings, tmp_path, open_signup=True):
     mu = _mu(settings, tmp_path, open_signup=open_signup)
-    mcp = FastMCP("d")
+    mcp = MCPServer("d")
     dash = register_dashboard(mcp, mu, StoreRegistry(mu), {"google": FakeIdP()})
     app = Starlette(routes=mcp._custom_starlette_routes)
     return TestClient(app, base_url="https://testserver"), dash
