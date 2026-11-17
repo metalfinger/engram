@@ -28,8 +28,13 @@ def _load_module():
 
 
 @pytest.fixture(scope="module")
-def mod():
-    return _load_module()
+def mod(tmp_path_factory):
+    m = _load_module()
+    # The hook logs refusals to ~/.engram/update.log. Unredirected, every run of
+    # this file appended "REFUSED ... pwned.sh" lines to the REAL log on the machine
+    # running the tests — alarming to find, and indistinguishable from an attack.
+    m.LOG = str(tmp_path_factory.mktemp("update-log") / "update.log")
+    return m
 
 
 def _zip_with(names_and_bytes: dict[str, bytes]) -> bytes:
