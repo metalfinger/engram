@@ -255,3 +255,56 @@ Gate: Task 5 suite green AND both Task 6 checks green. If either fails and is no
 ## Final report
 
 One message for Hiren: what is live, what is on a branch and why, test counts before and after, the decisions waiting on him (Phase 2 target, the two gates, scope, push), and anything that failed with its output.
+
+---
+
+## What actually happened (2026-11-17)
+
+Where execution departed from the plan above, and why.
+
+- **Task 3 did not thread `ctx` through the tools.** The resolver reads the request
+  ambiently instead: `mcp.get_context()` on 1.x, a server middleware that records the
+  request headers in a contextvar on 2.x. Thirteen call sites and their callers stay
+  untouched, and the transport harness proves the ambient value is the right one in
+  every mode. `_speaker_key(name="")` is the signature.
+- **Task 3 added a fold the plan missed.** A connectionless session that reads before
+  it names itself is keyed by its app install first and its name second. Left alone,
+  the first row is a ghost the floor can be handed to; `touch_speaker(also_absorb=)`
+  folds it into the named row.
+- **Tasks 4 and 7 became one deploy.** Both branches were ready together, and the 2.x
+  branch contains the identity fix, so production went from `674769c` straight to
+  2.x. `feat/stateless-identity` remains as the 1.x fallback.
+- **Task 5's "stateless" test mode changed meaning.** On 2.x the server is built one
+  way and answers both revisions; "stateless" is the *client* (SDK client in modern
+  mode), not a server flag. The harness now drives the SDK's own client.
+- **Task 5, lifespan check.** Not written as a unit test; verified by starting the
+  real entrypoint three times (side port, container, production-shaped side port) and
+  reading the single `scheduler: started` line.
+- **Task 6 grew a production-shaped run.** Besides the plain side port, a second run
+  with sign-in, multi-user and widgets on, two tokens for one user, checked by the
+  2.3.0 client (legacy and modern) and the 1.28.1 client.
+- **Task 8:** the SDK has no server-side CIMD handling, so nothing changed; decision
+  recorded in the brain.
+- **Task 9:** 45 packages refreshed; `fastembed`, `onnxruntime` and `tokenizers` held,
+  so stored vectors stay valid. No bench run was needed because the embedding stack
+  did not move.
+- **Task 10:** `server/deploy/Dockerfile` already existed from v1 and was stale (it
+  persisted only the brain, key and OAuth store; `engram.db` and the per-user repos
+  would have been lost on restart). Updated rather than created. Smoke-tested: serves
+  both revisions as a non-root user, data survives replacing the container.
+- **Added, not in the plan:** nightly prune of ghost speakers and of expired OAuth
+  tokens.
+
+### Test environment, as found
+
+The suite is not hermetic: `engram_server.app` builds itself from the process
+environment at import. Tests that need the dashboard only pass with multi-user and
+OAuth credentials set; eleven tests that assert single-user behaviour only pass
+without them. Neither environment runs everything. Used here:
+
+- production-like: `ENGRAM_MULTIUSER=1`, a 32+ character
+  `ENGRAM_DASHBOARD_SESSION_SECRET`, dummy `ENGRAM_GITHUB_CLIENT_ID` / `_SECRET`
+- plain: none of those
+
+A fresh worktree also lacks the gitignored LimeZu art, which fails the office tests
+until `server/engram_server/explorer/assets/limezu/` is copied in.
