@@ -275,6 +275,12 @@ if _AUTH_ENABLED:
             # Same as issuer: this server is both the OAuth AS and the protected
             # resource; enables /.well-known/oauth-protected-resource discovery.
             resource_server_url=settings.public_url,
+            # Explicitly off (mcp 3.0 will default it on). Access tokens here are
+            # opaque strings looked up in THIS server's own store, so a token
+            # minted for some other resource cannot be presented at all; and
+            # tokens from clients that sent no `resource`, plus API keys, carry
+            # none — turning the check on would refuse them.
+            validate_token_resource=False,
             client_registration_options=ClientRegistrationOptions(
                 enabled=True, valid_scopes=["mcp"], default_scopes=["mcp"]
             ),
