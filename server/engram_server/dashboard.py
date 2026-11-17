@@ -50,6 +50,7 @@ import jwt
 from anyio import to_thread
 from starlette.responses import HTMLResponse, PlainTextResponse, RedirectResponse
 
+from engram_server import thread_floor
 from engram_server.discovery import DiscoveryError
 from engram_server.kbstore import _as_tags as _tags_of
 from engram_server.kbstore import _scan_secrets
@@ -1066,10 +1067,7 @@ class Dashboard:
             rooms = self.registry.rooms
             for r in rooms.awaiting_human(user.id):
                 name = str(r["name"])
-                needs_you.append(
-                    name[len(_THREAD_FLOOR_PREFIX):]
-                    if name.startswith(_THREAD_FLOOR_PREFIX) else name
-                )
+                needs_you.append(thread_floor.thread_name(name, user.id))
             # MACHINE-LEVEL, deliberately. The old check asked floor_state whether
             # `speaker` — the Claude Code SESSION id the status line passes — held
             # the floor. But floors are held by MCP speaker keys, a different
@@ -1095,7 +1093,7 @@ class Dashboard:
                 # Threads and rooms share this list, and two field reports in one
                 # day chased "empty threads" that were rooms — the surfaces gave
                 # no way to tell. Threads keep their bare name; rooms say so.
-                shown = (name[len(_THREAD_FLOOR_PREFIX):]
+                shown = (thread_floor.thread_name(name, user.id)
                          if name.startswith(_THREAD_FLOOR_PREFIX)
                          else f"{name} [room]")
                 # NAME THE DEBTOR. The account-level fact "a turn waits" showed
@@ -1221,8 +1219,7 @@ class Dashboard:
                 name = str(row["thread"])
                 floor = {}
                 try:
-                    shadow = self.registry.rooms.room_by_name(
-                        f"{_THREAD_FLOOR_PREFIX}{name}"[:64])
+                    shadow = thread_floor.find(self.registry.rooms, user.id, name)
                     if shadow is not None:
                         floor = self.registry.rooms.floor_state(shadow.id, "-")
                 except Exception:  # noqa: BLE001
@@ -1325,7 +1322,7 @@ class Dashboard:
             name = str(r["name"])
             is_thread = name.startswith(_THREAD_FLOOR_PREFIX)
             out.append({
-                "name": name[len(_THREAD_FLOOR_PREFIX):] if is_thread else name,
+                "name": thread_floor.thread_name(name, user.id),
                 "kind": "thread" if is_thread else "room",
                 "question": r["question"],
                 "since": r["since"],
@@ -1364,9 +1361,7 @@ class Dashboard:
             # Not a room — a thread, whose floor lives in a shadow room and whose
             # transcript lives in git, so nothing passes through post_turn to
             # notice the answer. Hence the explicit unblock.
-            shadow = self.registry.rooms.room_by_name(
-                f"{_THREAD_FLOOR_PREFIX}{name.lower()}"
-            )
+            shadow = thread_floor.find(self.registry.rooms, user.id, name)
             if shadow is None:
                 return JSONResponse(
                     {"ok": False, "error": f"no open room or thread named '{name}'"},
