@@ -6,7 +6,7 @@ app.py (a regression here would silently make the homepage dead code)."""
 
 from __future__ import annotations
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
@@ -15,7 +15,7 @@ from engram_server.explorer.homepage import register_homepage
 
 
 def _client(settings, homepage_first: bool) -> TestClient:
-    mcp = FastMCP("test-home")
+    mcp = MCPServer("test-home")
     if homepage_first:
         register_homepage(mcp, settings)
     register_explorer(mcp, settings)

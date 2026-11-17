@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
@@ -38,7 +38,7 @@ ALT_CONTEXT = (
 
 def _client(settings: Settings) -> TestClient:
     """A Starlette app carrying only the explorer's custom routes (guard included)."""
-    mcp = FastMCP("test-graph")
+    mcp = MCPServer("test-graph")
     register_explorer(mcp, settings)
     app = Starlette(routes=mcp._custom_starlette_routes)
     return TestClient(app)

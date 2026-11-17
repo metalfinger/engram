@@ -31,7 +31,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from mcp.server.fastmcp import FastMCP
+    from mcp.server.mcpserver import MCPServer
 
 SOCIAL_URI = "ui://engram/messages"
 SOCIAL_MIME = "text/html;profile=mcp-app"
@@ -64,7 +64,7 @@ def social_app_tool_meta(enabled: bool) -> dict | None:
     return {"ui": {"visibility": ["app"]}} if enabled else None
 
 
-def register_social_widget(mcp: "FastMCP", enabled: bool) -> None:
+def register_social_widget(mcp: "MCPServer", enabled: bool) -> None:
     """Register the ui:// resource when the widget flag is on; a no-op when off —
     zero behavior change with the flag off, matching ``register_meetings_widget``."""
     if not enabled:

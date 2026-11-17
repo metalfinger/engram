@@ -11,7 +11,7 @@ import sqlite3
 from types import SimpleNamespace
 
 import pytest
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
@@ -199,7 +199,7 @@ def web(settings, tmp_path):
     for h, e in (("alice", "alice@example.com"), ("bob", "bob@example.com")):
         inv = registry.tenancy.create_invite(e)
         users[h] = registry.tenancy.accept_invite(inv.token, h, e, "google", f"google:{e}")
-    mcp = FastMCP("d")
+    mcp = MCPServer("d")
     dash = register_dashboard(mcp, mu, registry, {"google": _FakeIdP()})
     client = TestClient(Starlette(routes=mcp._custom_starlette_routes), base_url="https://testserver")
     cookies = {

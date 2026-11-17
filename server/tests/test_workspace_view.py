@@ -13,7 +13,7 @@ from __future__ import annotations
 import datetime as dt
 from pathlib import Path
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
@@ -24,7 +24,7 @@ GITHUB = "https://github.com/metalfinger/engram"
 
 
 def _client(settings: Settings) -> TestClient:
-    mcp = FastMCP("test-workspace")
+    mcp = MCPServer("test-workspace")
     register_explorer(mcp, settings)
     app = Starlette(routes=mcp._custom_starlette_routes)
     return TestClient(app)

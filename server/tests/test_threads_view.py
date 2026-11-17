@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
@@ -21,7 +21,7 @@ from engram_server.kbstore import KBStore
 
 
 def _client(settings: Settings) -> TestClient:
-    mcp = FastMCP("test-threads")
+    mcp = MCPServer("test-threads")
     register_explorer(mcp, settings)
     app = Starlette(routes=mcp._custom_starlette_routes)
     return TestClient(app)

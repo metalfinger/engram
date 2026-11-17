@@ -5,7 +5,7 @@ on the private routes.
 
 from __future__ import annotations
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
@@ -22,7 +22,7 @@ SHARED_ARTIFACT = (
 
 def _client(settings: Settings) -> TestClient:
     """A Starlette app carrying only the explorer's custom routes (guard included)."""
-    mcp = FastMCP("test-share")
+    mcp = MCPServer("test-share")
     register_explorer(mcp, settings)
     app = Starlette(routes=mcp._custom_starlette_routes)
     return TestClient(app)

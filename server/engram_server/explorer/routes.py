@@ -60,7 +60,7 @@ from engram_server.explorer.setup import render_setup_script
 from engram_server.search import search as run_search
 
 if TYPE_CHECKING:
-    from mcp.server.fastmcp import FastMCP
+    from mcp.server.mcpserver import MCPServer
     from starlette.requests import Request
     from starlette.responses import Response
 
@@ -1648,7 +1648,7 @@ def _office_team(settings: Settings) -> list[dict]:
 
 
 def register(
-    mcp: FastMCP,
+    mcp: MCPServer,
     settings: Settings,
     store: object | None = None,
     share_resolver: object | None = None,
@@ -2398,7 +2398,7 @@ def register(
             parts.append(f"<h3>{esc(tool.name)}</h3>")
             if summary:
                 parts.append(f'<p class="summary">{esc(summary)}</p>')
-            schema = tool.inputSchema or {}
+            schema = tool.input_schema or {}
             props = schema.get("properties") or {}
             required = set(schema.get("required") or [])
             if props:

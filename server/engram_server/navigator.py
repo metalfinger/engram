@@ -34,7 +34,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from mcp.server.fastmcp import FastMCP
+    from mcp.server.mcpserver import MCPServer
 
 NAVIGATOR_URI = "ui://engram/navigator"
 NAVIGATOR_MIME = "text/html;profile=mcp-app"
@@ -84,7 +84,7 @@ def get_navigator_html(explorer_url: str) -> str:
     return NAVIGATOR_HTML.replace("__EXPLORER_URL__", explorer_url.rstrip("/"))
 
 
-def register_navigator(mcp: "FastMCP", enabled: bool) -> None:
+def register_navigator(mcp: "MCPServer", enabled: bool) -> None:
     """Register the ui:// resource when the widget flag is on; a no-op when off.
 
     Factored out of app.py so a test can build a fresh FastMCP with the flag on

@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 import pytest
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
@@ -38,7 +38,7 @@ def env(settings, tmp_path):
     registry = StoreRegistry(mu)
     inv = registry.tenancy.create_invite("a@example.com")
     registry.tenancy.accept_invite(inv.token, "amiya", "a@example.com", "google", "google:a@example.com")
-    mcp = FastMCP("d")
+    mcp = MCPServer("d")
     dash = register_dashboard(mcp, mu, registry, {"google": FakeIdP()})
     app = Starlette(routes=mcp._custom_starlette_routes)
     client = TestClient(app, base_url="https://testserver")

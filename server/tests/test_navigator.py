@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import importlib
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 
 from engram_server import navigator
 from engram_server.navigator import (
@@ -54,20 +54,20 @@ def test_mime_constant() -> None:
 
 
 def test_register_off_no_resource() -> None:
-    mcp = FastMCP("test-off")
+    mcp = MCPServer("test-off")
     register_navigator(mcp, False)
     resources = asyncio.run(mcp.list_resources())
     assert not any(str(r.uri) == NAVIGATOR_URI for r in resources)
 
 
 def test_register_on_resource_present_with_meta() -> None:
-    mcp = FastMCP("test-on")
+    mcp = MCPServer("test-on")
     register_navigator(mcp, True)
     resources = asyncio.run(mcp.list_resources())
     match = [r for r in resources if str(r.uri) == NAVIGATOR_URI]
     assert len(match) == 1
     res = match[0]
-    assert res.mimeType == NAVIGATOR_MIME
+    assert res.mime_type == NAVIGATOR_MIME
     assert res.meta == navigator_resource_meta()
 
 
@@ -362,7 +362,7 @@ def test_get_navigator_html_replaces_sentinel() -> None:
 
 def test_register_on_serves_html_without_sentinel() -> None:
     # the registered resource serves rendered HTML (sentinel already replaced)
-    mcp = FastMCP("test-render")
+    mcp = MCPServer("test-render")
     register_navigator(mcp, True)
     contents = asyncio.run(mcp.read_resource(NAVIGATOR_URI))
     body = "".join(c.content for c in contents)

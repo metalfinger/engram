@@ -11,6 +11,7 @@ be installed) they carry the entire Engram protocol.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
 import posixpath
 import sys
@@ -26,7 +27,7 @@ from urllib.parse import urlparse
 import httpx
 from anyio import to_thread
 from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, RevocationOptions
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.requests import Request
 from starlette.responses import PlainTextResponse, RedirectResponse, Response
@@ -74,6 +75,7 @@ from engram_server.registry import StoreRegistry
 from mcp.server.auth.middleware.auth_context import get_access_token
 from engram_server.scheduler import start_schedulers
 from engram_server.session_identity import NameMemory, derive_speaker_key
+from engram_server.version import SERVER_VERSION
 
 log = logging.getLogger("engram.app")
 
@@ -212,6 +214,13 @@ async def _nightly_maintenance() -> dict[str, Any]:
             log.info("nightly: pruned %s ghost speaker rows", out["ghost_speakers_pruned"])
     except Exception as exc:  # noqa: BLE001 — coordination upkeep must not stop the reindex
         log.warning("ghost speaker prune failed: %s", exc)
+    try:
+        if _provider is not None:
+            out["oauth_tokens_pruned"] = _provider.store.prune_expired()
+            if out["oauth_tokens_pruned"]:
+                log.info("nightly: pruned %s expired OAuth tokens", out["oauth_tokens_pruned"])
+    except Exception as exc:  # noqa: BLE001
+        log.warning("OAuth token prune failed: %s", exc)
     out["tenants"] = await _reindex_tenants()
     return out
 
@@ -313,24 +322,61 @@ composing. After ~4 empty polls it tells you to stop; stop.
 The full protocol lives at skills/engram/SKILL.md (kb_read it if unsure) and
 library/runbooks/room-turn-taking.md."""
 
-mcp = FastMCP(
+# Request headers for the message being handled, for the code that needs to know
+# which client is calling without every tool threading a context through. Set by
+# `_capture_request` below, which wraps every inbound MCP message.
+_request_headers: contextvars.ContextVar[Any] = contextvars.ContextVar(
+    "engram_request_headers", default=None
+)
+
+
+async def _capture_request(ctx: Any, call_next: Any) -> Any:
+    token = _request_headers.set(getattr(getattr(ctx, "request", None), "headers", None))
+    try:
+        return await call_next(ctx)
+    finally:
+        _request_headers.reset(token)
+
+
+# mcp 2.x caps a request body at 4 MiB by default; 1.x had no cap. kb_import and
+# kb_write carry whole documents (chat exports, HTML artifacts) in one call, so
+# the cap is raised rather than silently turning a working import into HTTP 413.
+_MAX_REQUEST_BODY = 32 * 1024 * 1024
+
+_TRANSPORT_SECURITY = TransportSecuritySettings(
+    enable_dns_rebinding_protection=True,
+    allowed_hosts=[_public_host, _explorer_host, "127.0.0.1:*", "localhost:*"],
+    allowed_origins=[
+        settings.public_url.rstrip("/"),
+        settings.explorer_url.rstrip("/"),
+        "http://127.0.0.1:*",
+        "http://localhost:*",
+    ],
+)
+
+# Everything after the name is passed by keyword: in mcp 2.x the second positional
+# is `title`, so a positional `instructions` would silently become the title.
+mcp = MCPServer(
     "engram",
     instructions=_MCP_INSTRUCTIONS,
-    host=settings.mcp_host,
-    port=settings.mcp_port,
-    log_level=settings.log_level,
-    transport_security=TransportSecuritySettings(
-        enable_dns_rebinding_protection=True,
-        allowed_hosts=[_public_host, _explorer_host, "127.0.0.1:*", "localhost:*"],
-        allowed_origins=[
-            settings.public_url.rstrip("/"),
-            settings.explorer_url.rstrip("/"),
-            "http://127.0.0.1:*",
-            "http://localhost:*",
-        ],
-    ),
+    version=SERVER_VERSION,
+    log_level=settings.log_level.upper(),  # type: ignore[arg-type]
+    middleware=[_capture_request],
     **_auth_kwargs,
 )
+
+
+def build_http_app(**overrides: Any) -> Any:
+    """The served Starlette app. Transport options moved off the constructor in
+    mcp 2.x; they live here so production and the transport tests build the app
+    the same way."""
+    opts: dict[str, Any] = {
+        "transport_security": _TRANSPORT_SECURITY,
+        "host": settings.mcp_host,
+        "max_request_body_size": _MAX_REQUEST_BODY,
+    }
+    opts.update(overrides)
+    return mcp.streamable_http_app(**opts)
 
 
 # ------------------------------------------------------------------ kb_* tools
@@ -2805,9 +2851,9 @@ def _request_meta() -> tuple[str, str, str]:
     token (auth off) each just yield '' for their part."""
     header = ""
     try:
-        request = mcp.get_context().request_context.request
-        if request is not None:
-            header = str(request.headers.get("mcp-session-id") or "")
+        headers = _request_headers.get()
+        if headers is not None:
+            header = str(headers.get("mcp-session-id") or "")
     except Exception:  # noqa: BLE001 — no active request context
         header = ""
     subject = client_id = ""
@@ -5049,7 +5095,7 @@ def main() -> None:
         # loop — that's the loop that owns the store's asyncio.Lock, which scheduled
         # store mutations must run on. FastMCP's own `lifespan=` runs per MCP session,
         # not server-lifetime, so it can't host a background scheduler.
-        app = mcp.streamable_http_app()
+        app = build_http_app()
         inner_lifespan = app.router.lifespan_context
 
         @asynccontextmanager

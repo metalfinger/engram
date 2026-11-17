@@ -43,7 +43,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from mcp.server.fastmcp import FastMCP
+    from mcp.server.mcpserver import MCPServer
 
     from engram_server.config import Settings
 
@@ -87,7 +87,7 @@ def build_app_html(settings: "Settings") -> str:
     return APP_HTML.replace("__EXPLORER_URL__", settings.explorer_url.rstrip("/"))
 
 
-def register_app_widget(mcp: "FastMCP", settings: "Settings") -> None:
+def register_app_widget(mcp: "MCPServer", settings: "Settings") -> None:
     """Register the ui://engram/app resource when the widget flag is on; a no-op
     when off. Tools are NOT registered here — app.py wires kb_app (or whichever
     launcher name it picks) and the app-only data plane, pointing their meta at

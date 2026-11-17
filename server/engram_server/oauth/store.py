@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 import stat
 from dataclasses import dataclass
 
@@ -110,6 +111,26 @@ class InMemoryOAuthStore:
     def del_access(self, token: str) -> None:
         self._access.pop(token, None)
         self._save()
+
+    def prune_expired(self, now: float | None = None) -> int:
+        """Drop access and refresh tokens whose expiry has passed; returns how many.
+
+        An expired access token was only ever removed if a client presented it
+        again. Clients refresh instead, so the dead ones piled up — 4,396 of them
+        on the live store — and every single token write re-serialises the whole
+        file. Tokens with no expiry (API-key style) are never touched."""
+        cutoff = int(time.time() if now is None else now)
+        dead_access = [k for k, t in self._access.items()
+                       if t.expires_at is not None and t.expires_at < cutoff]
+        dead_refresh = [k for k, t in self._refresh.items()
+                        if t.expires_at is not None and t.expires_at < cutoff]
+        for k in dead_access:
+            self._access.pop(k, None)
+        for k in dead_refresh:
+            self._refresh.pop(k, None)
+        if dead_access or dead_refresh:
+            self._save()
+        return len(dead_access) + len(dead_refresh)
 
     # --- refresh tokens ---
     def put_refresh(self, token: RefreshToken) -> None:

@@ -44,7 +44,7 @@ from anyio import to_thread
 from engram_server.explorer.office_api import office_payload
 
 if TYPE_CHECKING:
-    from mcp.server.fastmcp import FastMCP
+    from mcp.server.mcpserver import MCPServer
 
     from engram_server.config import Settings
     from engram_server.kbstore import KBStore
@@ -123,7 +123,7 @@ def office_summary(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def register_office_widget(
-    mcp: "FastMCP",
+    mcp: "MCPServer",
     settings: "Settings",
     store: "KBStore",
     resolver: "Callable[[], Awaitable[KBStore]] | None" = None,
