@@ -32,7 +32,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from starlette.requests import Request
 from starlette.responses import PlainTextResponse, RedirectResponse, Response
 
-from engram_server import session_prep
+from engram_server import session_prep, thread_floor
 from engram_server.config import Settings, get_settings
 from engram_server.doctor import run_doctor
 from engram_server.errors import GitError, KBError
@@ -1586,8 +1586,7 @@ async def kb_realign(
             result["working"] = working
         me = _require_room_user()
         pending = {
-            (r["name"][len(_THREAD_FLOOR_PREFIX):]
-             if str(r["name"]).startswith(_THREAD_FLOOR_PREFIX) else r["name"]): r["question"]
+            thread_floor.thread_name(r["name"], me.id): r["question"]
             for r in registry.rooms.awaiting_human(me.id)
         }
         if pending:
@@ -2792,11 +2791,13 @@ def _thread_floor_lookup(thread: str) -> int | None:
     a room name (or a typo) with the thread tool manufactured a ghost that then
     haunted every account-level surface. Found in the field twice in one day —
     the Mac probed two ROOM names as threads and minted two ghosts on the spot.
-    Creation belongs to the POST path alone, where a thread actually begins."""
-    name = f"{_THREAD_FLOOR_PREFIX}{thread.strip().lower()}"[:64]
+    Creation belongs to the POST path alone, where a thread actually begins.
+
+    Resolved for THIS account only (see thread_floor): another account's thread of
+    the same name has its own shadow room and is never returned here."""
     try:
-        existing = registry.rooms.room_by_name(name)
-        return existing.id if existing is not None else None
+        room = thread_floor.find(registry.rooms, _require_room_user().id, thread)
+        return room.id if room is not None else None
     except Exception:  # noqa: BLE001
         return None
 
@@ -2805,15 +2806,9 @@ def _thread_floor_id(thread: str) -> int | None:
     """The shadow room carrying a thread's floor state, created on first use.
     Returns None if anything goes wrong — coordination must never break the
     conversation it is meant to help."""
-    name = f"{_THREAD_FLOOR_PREFIX}{thread.strip().lower()}"[:64]
     try:
-        me = _require_room_user()
-        existing = registry.rooms.room_by_name(name)
-        if existing is not None:
-            return existing.id
-        return registry.rooms.open_room(
-            me.id, name, goal=f"floor state for thread {thread}",
-        ).id
+        room = thread_floor.find_or_create(registry.rooms, _require_room_user().id, thread)
+        return room.id if room is not None else None
     except Exception:  # noqa: BLE001 — never break a thread over its floor
         log.debug("thread floor unavailable for %s", thread, exc_info=True)
         return None

@@ -242,8 +242,70 @@ refuses `egk_` keys. Don't mint keys from a chat tool — the raw key would land
 transcript. Decision: `projects/personal/engram/decisions/2026-10-api-keys.md`; runbook:
 `library/runbooks/connect-an-app-with-an-api-key.md`.
 
+## Stateless identity + mcp 2.x (shipped 2026-11-17)
+The 2026-07-28 MCP revision removed the connection: no `initialize` handshake, no
+`Mcp-Session-Id`, every request stands alone. Engram told two sessions of one person
+apart by stamping a random key on the live MCP session object, so a stateless client
+minted a new speaker per call (5 reads = 5 speaker rows, reproduced over the wire) and
+under mcp 2.x — where `get_context()` is gone — the same code would have returned no
+key at all, switching floor control off with no error. **Every floor test pinned the
+key by monkeypatch, so the suite was green either way.**
+- **The speaker key is derived, never minted** (`session_identity.py`): the
+  `mcp-session-id` header if the client holds a connection, else the announced name,
+  else the OAuth client id (one per app install), else '' (open floor). Nameless tools
+  land on the name that install last announced. `kb_rooms`/`kb_threads` take an optional
+  `speaker`/`sender`. A nameless install row is folded into the named one when the
+  session introduces itself (`touch_speaker(also_absorb=)`).
+- **Claude Code already speaks 2026-07-28**: on the first live call after the deploy
+  this session's key was `n-…` (name-derived), meaning no session header arrived. Names
+  are now the identity in practice, not a nicety — two sessions on one machine that
+  don't name themselves are one voice.
+- **mcp 1.28.1 → 2.3.0**: `FastMCP` → `MCPServer` (everything after the name by
+  keyword — positional `instructions` becomes the title); transport options moved to
+  `build_http_app()`; a server middleware records request headers in a contextvar (the
+  only thing the resolver needs); version passed explicitly; body cap raised to 32 MiB
+  (2.x defaults to 4 MiB, 1.x had none). One endpoint serves legacy AND modern clients.
+- **`tests/transport_harness.py`** drives the real app over uvicorn with the SDK's own
+  client in legacy and modern mode — nothing pins the key. Use it for anything the SDK
+  owns (identity, protocol revision, error shape, body size, auth routes). It teaches
+  the provider one token when the app was built with OAuth, so it runs in either
+  environment and never touches the real OAuth store.
+- **Thread floors are per account** (`thread_floor.py`): shadow rooms were named from
+  the thread alone, so two ACCOUNTS with a same-named thread shared speakers, timestamps
+  and read marks. Found live with two accounts. Ownership (`creator_id`) is the check;
+  the first account keeps `thread--<name>`, a later one gets `thread--u<id>--<name>`.
+- **Nightly upkeep added** (`_nightly_maintenance`): prune speakers that never named
+  themselves and never spoke (471 on one parked thread), prune expired OAuth tokens
+  (4,396 had accumulated; every token write re-serialises the whole store).
+- **Production had no logs.** `start-engram.ps1` used `*>>` under
+  `$ErrorActionPreference = "Stop"`: PS 5.1 turns the first redirected stderr line into
+  a terminating error, so the script died after the server's first log line and every
+  daily log was two lines long. It also made the first start after a dependency change
+  fail outright (uv prints install progress on stderr) — three minutes down during this
+  deploy. Now redirected through `cmd`. **After any lock-file change, expect the first
+  start to take longer while uv installs.**
+- **Auth:** DCR kept; mcp 2.3.0 has no server-side CIMD handling, so none was
+  hand-built (`decisions/2026-11-auth-after-stateless-spec.md`).
+- **Dependencies refreshed** (45 packages); `fastembed`/`onnxruntime`/`tokenizers` held
+  so stored vectors stay valid.
+- **Cloud readiness:** `server/deploy/Dockerfile` + `compose.yml` updated for the
+  multi-user data layout (HOME = the `/state` volume, non-root) and smoke-tested;
+  design + cutover in `docs/superpowers/specs/2026-11-17-cloud-migration-design.md`.
+  Team switches: `docs/TEAM-GO-LIVE.md`.
+- **The suite is not hermetic.** `app` builds itself from the process environment at
+  import. Dashboard-dependent tests need `ENGRAM_MULTIUSER=1`, a 32+ char
+  `ENGRAM_DASHBOARD_SESSION_SECRET` and (dummy) `ENGRAM_GITHUB_CLIENT_ID`/`_SECRET`;
+  eleven tests asserting single-user behaviour need those UNSET. Neither environment
+  runs everything; run both. A fresh worktree also needs the gitignored
+  `explorer/assets/limezu/` copied in. `uv pip install pytest-xdist` then `-n 12` takes
+  the run from ~22 min to ~7.
+Plan + what departed from it: `docs/superpowers/plans/2026-11-17-engram-upgrade-program.md`.
+Brain: `projects/personal/engram/specs/2026-11-upgrade-program.md`,
+`research/2026-11-state-of-engram.md`, `ideas/2026-11-scope-after-claude-projects.md`.
+
 ## What's next
-1. Wave 0 gates (Hiren): `ENGRAM_BACKUP_REMOTE` (hard gate), set `ENGRAM_DEFAULT_VISIBILITY=public`, seed ~15 decisions.
+0. Cloud migration: pick a host (design recommends a small VM behind the existing tunnel) and decide how `kb_prepare_session` works when the server is not on the caller's machine.
+1. Wave 0 gates (Hiren): `ENGRAM_BACKUP_REMOTE` (hard gate), set `ENGRAM_DEFAULT_VISIBILITY=public`, seed ~15 decisions — exact steps in `docs/TEAM-GO-LIVE.md`.
 2. Team onboarding (10 people at Alt Inc) — measure the §10 PRD numbers at two weeks.
 3. Full `/brain/*` deletion once dashboard reaches 100% parity (office canvas, workspace, system).
 4. Wave 7 co-writing (shared projects) — needs its own decision first.
@@ -253,7 +315,7 @@ transcript. Decision: `projects/personal/engram/decisions/2026-10-api-keys.md`; 
 Build rich MCP Apps (SEP-1865 widgets) for Engram like the Survey MCP's in `D:\Projects\LLM-Communication` (avatar/gallery/runner widgets are the reference pattern). Phase step 1: a study pass over the Survey implementation (widget.py + *_widget.py + tool `meta=` wiring, plus its hard-won rails in tool descriptions) to extract the reusable pattern and lessons. Then run a dedicated brainstorm on which widgets earn their keep (candidates to seed it: project switchboard card, message inbox card, session-close checklist card, brain graph view). Don't start this before v1 acceptance + v1.1 search are done.
 
 ## Conventions
-- Python server: official `mcp` SDK FastMCP style; run tests from `server/` with `uv run pytest tests/ -q`
+- Python server: official `mcp` SDK 2.x, `MCPServer` decorator style; run tests from `server/` with `uv run pytest tests/ -q` (see the 2026-11-17 section for the two environments the suite needs)
 - Git author for server-made brain commits: `helix-bot <helix@metalfinger.xyz>`; direct/manual brain edits use Hiren's identity
 - Commit prefixes: `feat:`, `fix:`, `docs:`, `build:`, `test:`, `chore:`
 - Never put tokens/keys in this repo (`.env` and `.mcp.json` are gitignored; deploy key + CF token live in `~/.engram/`)
