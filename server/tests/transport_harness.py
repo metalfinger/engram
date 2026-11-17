@@ -30,6 +30,36 @@ import uvicorn
 import engram_server.app as app_module
 
 _PROTOCOL = "2025-06-18"
+_TOKEN = "harness-token"
+
+
+def authorize(monkeypatch: Any, *, subject: str, client_id: str) -> None:
+    """Make every harness request arrive as `subject` on app install `client_id`.
+
+    Tools read the caller through `app_module.get_access_token`, which the suite
+    patches. But when the environment has OAuth credentials (the production
+    checkout's .env does), the app is built WITH the bearer wall, so the request
+    must also get past it: the provider is taught one token, which every harness
+    client sends. With auth off the header is simply ignored."""
+    from types import SimpleNamespace
+
+    from mcp.server.auth.provider import AccessToken
+
+    monkeypatch.setattr(
+        app_module, "get_access_token",
+        lambda: SimpleNamespace(subject=subject, client_id=client_id),
+    )
+    provider = app_module._provider
+    if provider is not None:
+        async def _load(token: str) -> AccessToken | None:
+            if token != _TOKEN:
+                return None
+            return AccessToken(
+                token=_TOKEN, client_id=client_id, scopes=["mcp"], expires_at=None,
+                subject=subject,
+            )
+
+        monkeypatch.setattr(provider, "load_access_token", _load)
 
 
 def _build_app(*, stateless: bool) -> Any:
@@ -102,6 +132,7 @@ class Conn:
             "accept": "application/json, text/event-stream",
             "content-type": "application/json",
             "mcp-protocol-version": _PROTOCOL,
+            "authorization": f"Bearer {_TOKEN}",
         }
         if self.session_id:
             h["mcp-session-id"] = self.session_id

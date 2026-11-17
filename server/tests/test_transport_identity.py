@@ -7,14 +7,12 @@ is a value the broken version cannot produce: a speaker row per call, or no rows
 at all, both fail the exact counts below.
 """
 
-from types import SimpleNamespace
-
 import pytest
 
 import engram_server.app as app_module
 from engram_server.registry import StoreRegistry
 
-from transport_harness import connect, serve
+from transport_harness import authorize, connect, serve
 
 # One event loop for the module: the served app holds loop-bound state, and a
 # second loop makes the SECOND test's server drop its first response.
@@ -40,10 +38,7 @@ def mu(settings, tmp_path, monkeypatch):
 
 
 def _login(monkeypatch, client_id="app-install-1"):
-    monkeypatch.setattr(
-        app_module, "get_access_token",
-        lambda: SimpleNamespace(subject="google:alice@example.com", client_id=client_id),
-    )
+    authorize(monkeypatch, subject="google:alice@example.com", client_id=client_id)
 
 
 def _speakers(registry) -> list[tuple[str, str]]:
