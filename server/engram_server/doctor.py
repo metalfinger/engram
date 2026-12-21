@@ -100,7 +100,25 @@ async def run_doctor(settings: Settings, store: KBStore | None = None) -> dict[s
         checks.append(_check("projects", "fail", f"kb_projects failed: {exc}"))
 
     # (c) OKF write->read->delete round-trip (throwaway temp dir; no commit).
-    checks.append(await _roundtrip_check())
+    # The no-commit guarantee is measured HERE, under the store's write lock, around
+    # the only step that writes anything. Comparing HEAD across the whole run blamed
+    # the doctor for any other session's write that landed meanwhile, so a busy,
+    # healthy server reported "fail".
+    moved: tuple[str, str] | None = None
+    head_error = ""
+    async with store._lock:  # noqa: SLF001 - the one lock every brain commit takes
+        try:
+            before = (await to_thread.run_sync(store.repo.head_sha)).strip() if head_before else ""
+        except Exception as exc:  # noqa: BLE001
+            before, head_error = "", str(exc)
+        checks.append(await _roundtrip_check())
+        if before:
+            try:
+                after = (await to_thread.run_sync(store.repo.head_sha)).strip()
+                if after != before:
+                    moved = (before, after)
+            except Exception as exc:  # noqa: BLE001
+                head_error = str(exc)
 
     # (d) semantic backend reachable, or cleanly text-only.
     if store.semantic is None:
@@ -180,18 +198,16 @@ async def run_doctor(settings: Settings, store: KBStore | None = None) -> dict[s
     except Exception as exc:  # noqa: BLE001
         checks.append(_check("counts", "warn", f"scan failed: {exc}"))
 
-    # Non-mutating guarantee: HEAD must be exactly where it was.
+    # Non-mutating guarantee (measured around the round-trip, above).
     if head_before is not None:
-        try:
-            head_after = (await to_thread.run_sync(store.repo.head_sha)).strip()
-            if head_after != head_before:
-                checks.append(
-                    _check("no-commit", "fail", f"git HEAD moved during doctor: {head_before[:12]} -> {head_after[:12]}")
-                )
-            else:
-                checks.append(_check("no-commit", "pass", "git HEAD unchanged (non-mutating)"))
-        except Exception as exc:  # noqa: BLE001
-            checks.append(_check("no-commit", "warn", f"could not re-read HEAD: {exc}"))
+        if moved:
+            checks.append(
+                _check("no-commit", "fail", f"git HEAD moved during the round-trip: {moved[0][:12]} -> {moved[1][:12]}")
+            )
+        elif head_error:
+            checks.append(_check("no-commit", "warn", f"could not re-read HEAD: {head_error}"))
+        else:
+            checks.append(_check("no-commit", "pass", "git HEAD unchanged by the round-trip (non-mutating)"))
 
     order = {"fail": 2, "warn": 1, "pass": 0}
     status = max((c["status"] for c in checks), key=lambda s: order.get(s, 0), default="pass")

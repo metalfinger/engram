@@ -20,7 +20,7 @@ import datetime as dt
 import hashlib
 from pathlib import Path
 
-SERVER_VERSION = "2026-10-10.take-returns-card"
+SERVER_VERSION = "2026-12-21.name-is-identity"
 
 # The full tool surface this server offers right now (kept in sync with the
 # registry-guard test). A session missing any of these is running a stale tool list.
@@ -92,6 +92,7 @@ CHANGES = (
     "dead_ends), one live card per project+stream; kb_realign returns it as `card` — take it "
     "(kb_take_handoff), verify, then first_action; kb_ready lists open cards",
     "kb_take_handoff returns the whole `card`, so a session that takes one needs no kb_read",
+    "IDENTITY: your announced name IS your voice in rooms/threads (speaker=/sender=); kb_rooms and kb_threads take it too — two unnamed sessions on one machine are one speaker",
 )
 
 # The canonical skill path inside the brain bundle — its sha is the skill fingerprint.

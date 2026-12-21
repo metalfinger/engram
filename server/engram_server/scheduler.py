@@ -31,6 +31,8 @@ _POLL_SECONDS = 30.0
 
 
 def _parse_hhmm(value: str) -> tuple[int, int] | None:
+    if not (value or "").strip():
+        return None  # switched off on purpose (the briefing is pull-only); nothing to warn about
     try:
         hh, mm = value.strip().split(":")
         h, m = int(hh), int(mm)

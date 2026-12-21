@@ -30,6 +30,10 @@ CONF = os.path.join(HOME, ".engram", "upload.json")
 CACHE = os.path.join(HOME, ".engram", "status-cache.json")
 LINECONF = os.path.join(HOME, ".engram", "statusline.json")
 STALE_AFTER = 30  # seconds; a refresh runs detached, this value is never waited on
+# A rejected token does not fix itself. Retrying it every 30s from every open session
+# was 12,751 refused requests in one day (84% of the server's traffic) and showed
+# nothing to the person who could fix it. Ask rarely, and say so on the line.
+AUTH_RETRY_AFTER = 15 * 60
 PARENT_TIMEOUT = 3  # seconds before we give up on someone else's status line
 
 
@@ -182,8 +186,16 @@ def _refresh(session_id):
             ctx = ssl.create_default_context(cafile=certifi.where())
         except Exception:
             ctx = ssl.create_default_context()
-        with urllib.request.urlopen(req, timeout=5, context=ctx) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+        import urllib.error
+        try:
+            with urllib.request.urlopen(req, timeout=5, context=ctx) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            if exc.code not in (401, 403):
+                return
+            # Nothing cached before this is trustworthy any more, so it is dropped
+            # rather than shown as if it were current.
+            data = {"auth_failed": exc.code}
         data["at"] = time.time()
         tmp = CACHE + ".tmp"
         os.makedirs(os.path.dirname(CACHE), exist_ok=True)
@@ -222,7 +234,9 @@ def main():
     session_id = str(payload.get("session_id") or "")
 
     cached = _read_json(CACHE)
-    if time.time() - float(cached.get("at") or 0) > STALE_AFTER:
+    auth_failed = bool(cached.get("auth_failed"))
+    stale_after = AUTH_RETRY_AFTER if auth_failed else STALE_AFTER
+    if time.time() - float(cached.get("at") or 0) > stale_after:
         _spawn_refresh(session_id)
 
     parts = []
@@ -235,6 +249,9 @@ def main():
     branch = _branch(cwd)
     if branch and branch != "HEAD":
         parts.append(branch)
+
+    if auth_failed:
+        parts.append("\u26a0 engram sign-in expired (run setup)")
 
     turn = cached.get("your_turn") or []
     if turn:

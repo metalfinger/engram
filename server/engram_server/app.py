@@ -5031,6 +5031,22 @@ async def http_session_finish(request: Request) -> Response:
 # ------------------------------------------------------------------ entrypoint
 
 
+class _QuietToolMisuse(logging.Filter):
+    """A KBError is the server TEACHING the caller (wrong path, unknown operation) and
+    reaches the client as an ordinary tool error. The SDK only knows its own ToolError
+    as "expected", so each one was logged as an unexpected exception with a 30-line
+    traceback, burying the real ones. Git failures stay loud: those are ours."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        exc = record.exc_info[1] if record.exc_info else None
+        if isinstance(exc, KBError) and not isinstance(exc, GitError):
+            tool = record.args[0] if isinstance(record.args, tuple) and record.args else "?"
+            record.msg, record.args = "Tool %r refused: %s", (tool, str(exc)[:300])
+            record.levelno, record.levelname = logging.INFO, "INFO"
+            record.exc_info, record.exc_text = None, None
+        return True
+
+
 def _configure_logging() -> None:
     """Give the root logger a stdout handler so our engram.* module loggers actually
     emit (uvicorn only configures its own loggers; ours propagate to a bare root and
@@ -5041,6 +5057,9 @@ def _configure_logging() -> None:
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
         force=True,
     )
+    sdk_log = logging.getLogger("mcp.server.mcpserver.server")
+    if not any(isinstance(f, _QuietToolMisuse) for f in sdk_log.filters):
+        sdk_log.addFilter(_QuietToolMisuse())
 
 
 def main() -> None:
