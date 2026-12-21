@@ -360,6 +360,37 @@ _TRANSPORT_SECURITY = TransportSecuritySettings(
     ],
 )
 
+def _skill_extensions() -> list[Any]:
+    """The Skills extension over the repo's skills/ folder, or nothing.
+
+    Additive and optional: a missing folder (the container image ships server/ only),
+    an invalid SKILL.md, or an SDK that changed this Beta API must never stop the
+    server from starting, so every failure degrades to "no skills served" and says so."""
+    if not settings.serve_skills:
+        return []
+    root = Path(settings.skills_dir) if settings.skills_dir else Path(__file__).resolve().parents[2] / "skills"
+    if not root.is_dir():
+        return []
+    try:
+        from mcp.extensions.skills.server import Skills
+
+        return [Skills(root)]
+    except Exception as exc:  # noqa: BLE001
+        log.warning("skills: not served (%s: %s)", type(exc).__name__, exc)
+        return []
+
+
+def _ui_extension() -> list[Any]:
+    """Declare MCP Apps support without re-registering anything: the widget tools and
+    their ui:// resources are already bound by hand (`meta=`), so the SDK's Apps object
+    is passed empty and contributes only the capability entry."""
+    if not (settings.widget and settings.advertise_ui_extension):
+        return []
+    from mcp.server.apps import Apps
+
+    return [Apps()]
+
+
 # Everything after the name is passed by keyword: in mcp 2.x the second positional
 # is `title`, so a positional `instructions` would silently become the title.
 mcp = MCPServer(
@@ -368,6 +399,7 @@ mcp = MCPServer(
     version=SERVER_VERSION,
     log_level=settings.log_level.upper(),  # type: ignore[arg-type]
     middleware=[_capture_request],
+    extensions=[*_skill_extensions(), *_ui_extension()],
     **_auth_kwargs,
 )
 

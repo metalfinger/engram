@@ -51,6 +51,15 @@ class Settings(BaseSettings):
     # kb_* tools stay plain (conversational) and the ui:// resource is unregistered
     # — zero behavior change. ENGRAM_WIDGET=1 opts in.
     widget: bool = False
+    # Serve the repo's skills/ over the MCP Skills extension (SEP-2640, Beta in mcp 2.4).
+    # A client that reads skills from the server needs no hand-synced SKILL.md copy.
+    # Empty skills_dir = the skills/ folder beside server/; nothing is served if absent.
+    serve_skills: bool = True
+    # Declare the MCP Apps extension (io.modelcontextprotocol/ui) in server capabilities.
+    # OFF until a widget is seen mounting on claude.ai with it on: the widgets work today
+    # without the declaration, and a host may treat a declaring server differently.
+    advertise_ui_extension: bool = False
+    skills_dir: str = ""
 
     # observability
     log_level: str = "INFO"  # root/uvicorn log level (DEBUG|INFO|WARNING|ERROR)
