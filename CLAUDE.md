@@ -303,6 +303,31 @@ Plan + what departed from it: `docs/superpowers/plans/2026-11-17-engram-upgrade-
 Brain: `projects/personal/engram/specs/2026-11-upgrade-program.md`,
 `research/2026-11-state-of-engram.md`, `ideas/2026-11-scope-after-claude-projects.md`.
 
+## December 2026 check-up (branch `fix/december-tidy`, 2026-12-21)
+Found by reading a month of production logs, not by the suite.
+- **A rejected status-line token was 84% of server traffic** (12,751 refused
+  `/dashboard/api/status` calls in a day): every open session retried every 30s and the
+  line showed nothing. The hook now shows `sign-in expired (run setup)` and retries every
+  15 min. Still missing: renewal for the 30-day token.
+- **`kb_doctor` failed a healthy server** whenever another session wrote during the run.
+  The no-commit guarantee is now measured around the round-trip, under the write lock.
+- **Tool misuse is one INFO line.** The SDK logs anything that is not its own `ToolError`
+  as an unexpected exception; a `KBError` (wrong path, unknown op) is the server teaching
+  the caller. `GitError` stays loud.
+- **mcp 2.4.0.** `skills/` is served over the Skills extension (SEP-2640, Beta) when the
+  folder exists, so a skills-aware client needs no synced copy. Not yet a replacement for
+  the three copies: confirm a client reads it first. `ENGRAM_ADVERTISE_UI_EXTENSION`
+  declares the Apps extension; off until a widget is seen mounting with it on.
+- **Search, measured (`scripts/bench_local.py`, results in its docstring):** EmbeddingGemma
+  2 ranks worse than the live 300m model on this brain; lifting results that link to each
+  other ranks worse; small ColBERT rerankers are no better than the MiniLM cross-encoder
+  already shipped behind `ENGRAM_RERANK_ENABLED`, which is the one measured gain
+  (first-place 76% -> 82%). EmbeddingGemma 2's ONNX text graph needs zero-row
+  image/video/audio inputs, and onnxruntime rejects its weights when loaded through the
+  HF cache's links (download with `local_dir=`).
+- **Do not run the suite and a GPU/embedding job together on this PC**: it ran the
+  machine out of memory. The GPUs are usually busy with other work.
+
 ## What's next
 0. Cloud migration: pick a host (design recommends a small VM behind the existing tunnel) and decide how `kb_prepare_session` works when the server is not on the caller's machine.
 1. Wave 0 gates (Hiren): `ENGRAM_BACKUP_REMOTE` (hard gate), set `ENGRAM_DEFAULT_VISIBILITY=public`, seed ~15 decisions — exact steps in `docs/TEAM-GO-LIVE.md`.

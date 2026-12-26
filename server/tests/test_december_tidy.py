@@ -1,0 +1,137 @@
+"""Fixes from the December 2026 log review: each one was found in production logs."""
+from __future__ import annotations
+
+import importlib.util
+import io
+import json
+import logging
+import urllib.error
+from pathlib import Path
+
+import pytest
+
+from engram_server import doctor, scheduler
+from engram_server.config import Settings
+from engram_server.kbstore import KBStore
+from engram_server.errors import GitError, KBError
+
+@pytest.fixture
+async def store(settings: Settings) -> KBStore:
+    s = KBStore(settings)
+    await s.start()
+    return s
+
+
+HOOK = Path(__file__).resolve().parents[2] / "hooks" / "engram_statusline.py"
+
+
+@pytest.fixture()
+def statusline(tmp_path, monkeypatch):
+    spec = importlib.util.spec_from_file_location("engram_statusline_under_test", HOOK)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    monkeypatch.setattr(mod, "CACHE", str(tmp_path / "status-cache.json"))
+    monkeypatch.setattr(mod, "_credentials", lambda: ("https://example.invalid", "tok"))
+    monkeypatch.setattr(mod, "_parent_output", lambda raw: "")
+    return mod
+
+
+def _reject(code):
+    def urlopen(req, **kw):
+        raise urllib.error.HTTPError(req.full_url, code, "no", {}, io.BytesIO(b""))
+    return urlopen
+
+
+def _render(mod, monkeypatch, capsys):
+    spawned = []
+    monkeypatch.setattr(mod, "_spawn_refresh", spawned.append)
+    monkeypatch.setattr(mod.sys, "argv", ["engram_statusline.py"])
+    monkeypatch.setattr(mod.sys, "stdin", io.StringIO(json.dumps({"session_id": "s1"})))
+    mod.main()
+    return capsys.readouterr().out, spawned
+
+
+def test_rejected_token_is_shown_and_not_retried_every_render(statusline, monkeypatch, capsys):
+    Path(statusline.CACHE).write_text(json.dumps({"at": 0, "your_turn": ["old-room"]}))
+    monkeypatch.setattr("urllib.request.urlopen", _reject(401))
+    statusline._refresh("s1")
+
+    cached = json.loads(Path(statusline.CACHE).read_text())
+    assert cached["auth_failed"] == 401
+    assert "your_turn" not in cached, "state from before the rejection must not be shown as current"
+
+    out, spawned = _render(statusline, monkeypatch, capsys)
+    assert "sign-in expired" in out and "old-room" not in out
+    assert spawned == [], "a rejected token must not be retried on the next render"
+
+    # ...but it is retried once the back-off has passed, so a renewed token recovers alone.
+    cached["at"] -= statusline.AUTH_RETRY_AFTER + 1
+    Path(statusline.CACHE).write_text(json.dumps(cached))
+    _, spawned = _render(statusline, monkeypatch, capsys)
+    assert spawned == ["s1"]
+
+
+def test_a_server_error_does_not_claim_the_sign_in_expired(statusline, monkeypatch, capsys):
+    Path(statusline.CACHE).write_text(json.dumps({"at": 0, "your_turn": ["room"]}))
+    monkeypatch.setattr("urllib.request.urlopen", _reject(502))
+    statusline._refresh("s1")
+    assert "auth_failed" not in json.loads(Path(statusline.CACHE).read_text())
+    out, spawned = _render(statusline, monkeypatch, capsys)
+    assert "sign-in expired" not in out and spawned == ["s1"]
+
+
+async def test_doctor_is_not_failed_by_someone_elses_commit(store, monkeypatch) -> None:
+    """HEAD moving while the doctor runs is another session writing, not the doctor."""
+    real = store.kb_projects
+
+    async def projects_while_another_session_writes():
+        await store.kb_write("projects/alt/notes/concurrent.md", "---\ntype: note\ntitle: C\n---\n\nbody [x](../context.md)\n", "another session writes", "a concurrent note")
+        return await real()
+
+    monkeypatch.setattr(store, "kb_projects", projects_while_another_session_writes)
+    report = await doctor.run_doctor(store.settings, store)
+    verdict = {c["name"]: c["status"] for c in report["checks"]}
+    assert verdict["projects"] == "pass", [c for c in report["checks"] if c["name"] == "projects"]
+    assert store.repo.head_sha().strip() != report["head"], "HEAD must really have moved"
+    assert verdict["no-commit"] == "pass", report["checks"]
+
+
+async def test_doctor_still_fails_when_its_own_roundtrip_commits(store, monkeypatch) -> None:
+    def commit_now():
+        (store.repo.path / "stray.md").write_text("x")
+        store.repo.run("add", "stray.md")
+        store.repo.run("commit", "-m", "stray")
+
+    async def fake():
+        commit_now()
+        return doctor._check("okf-roundtrip", "pass", "x")
+
+    monkeypatch.setattr(doctor, "_roundtrip_check", fake)
+    report = await doctor.run_doctor(store.settings, store)
+    verdict = {c["name"]: c["status"] for c in report["checks"]}
+    assert verdict["no-commit"] == "fail"
+
+
+def test_tool_misuse_is_one_info_line_and_git_failures_stay_loud(caplog) -> None:
+    from engram_server.app import _QuietToolMisuse
+
+    logger = logging.getLogger("test.quiet-misuse")
+    logger.addFilter(_QuietToolMisuse())
+    with caplog.at_level(logging.INFO, logger=logger.name):
+        for exc in (KBError("No such file: 'x.md'"), GitError("git pull failed")):
+            try:
+                raise exc
+            except KBError:
+                logger.exception("Tool %r raised an unexpected exception", "kb_read")
+    misuse, git = caplog.records
+    assert misuse.levelname == "INFO" and misuse.exc_info is None
+    assert "No such file" in misuse.getMessage() and "kb_read" in misuse.getMessage()
+    assert git.levelname == "ERROR" and git.exc_info is not None
+
+
+def test_a_job_switched_off_does_not_warn(caplog) -> None:
+    with caplog.at_level(logging.WARNING):
+        assert scheduler._parse_hhmm("") is None
+        assert caplog.records == []
+        assert scheduler._parse_hhmm("25:00") is None
+        assert len(caplog.records) == 1

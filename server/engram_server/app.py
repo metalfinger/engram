@@ -360,6 +360,37 @@ _TRANSPORT_SECURITY = TransportSecuritySettings(
     ],
 )
 
+def _skill_extensions() -> list[Any]:
+    """The Skills extension over the repo's skills/ folder, or nothing.
+
+    Additive and optional: a missing folder (the container image ships server/ only),
+    an invalid SKILL.md, or an SDK that changed this Beta API must never stop the
+    server from starting, so every failure degrades to "no skills served" and says so."""
+    if not settings.serve_skills:
+        return []
+    root = Path(settings.skills_dir) if settings.skills_dir else Path(__file__).resolve().parents[2] / "skills"
+    if not root.is_dir():
+        return []
+    try:
+        from mcp.extensions.skills.server import Skills
+
+        return [Skills(root)]
+    except Exception as exc:  # noqa: BLE001
+        log.warning("skills: not served (%s: %s)", type(exc).__name__, exc)
+        return []
+
+
+def _ui_extension() -> list[Any]:
+    """Declare MCP Apps support without re-registering anything: the widget tools and
+    their ui:// resources are already bound by hand (`meta=`), so the SDK's Apps object
+    is passed empty and contributes only the capability entry."""
+    if not (settings.widget and settings.advertise_ui_extension):
+        return []
+    from mcp.server.apps import Apps
+
+    return [Apps()]
+
+
 # Everything after the name is passed by keyword: in mcp 2.x the second positional
 # is `title`, so a positional `instructions` would silently become the title.
 mcp = MCPServer(
@@ -368,6 +399,7 @@ mcp = MCPServer(
     version=SERVER_VERSION,
     log_level=settings.log_level.upper(),  # type: ignore[arg-type]
     middleware=[_capture_request],
+    extensions=[*_skill_extensions(), *_ui_extension()],
     **_auth_kwargs,
 )
 
@@ -5031,6 +5063,22 @@ async def http_session_finish(request: Request) -> Response:
 # ------------------------------------------------------------------ entrypoint
 
 
+class _QuietToolMisuse(logging.Filter):
+    """A KBError is the server TEACHING the caller (wrong path, unknown operation) and
+    reaches the client as an ordinary tool error. The SDK only knows its own ToolError
+    as "expected", so each one was logged as an unexpected exception with a 30-line
+    traceback, burying the real ones. Git failures stay loud: those are ours."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        exc = record.exc_info[1] if record.exc_info else None
+        if isinstance(exc, KBError) and not isinstance(exc, GitError):
+            tool = record.args[0] if isinstance(record.args, tuple) and record.args else "?"
+            record.msg, record.args = "Tool %r refused: %s", (tool, str(exc)[:300])
+            record.levelno, record.levelname = logging.INFO, "INFO"
+            record.exc_info, record.exc_text = None, None
+        return True
+
+
 def _configure_logging() -> None:
     """Give the root logger a stdout handler so our engram.* module loggers actually
     emit (uvicorn only configures its own loggers; ours propagate to a bare root and
@@ -5041,6 +5089,9 @@ def _configure_logging() -> None:
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
         force=True,
     )
+    sdk_log = logging.getLogger("mcp.server.mcpserver.server")
+    if not any(isinstance(f, _QuietToolMisuse) for f in sdk_log.filters):
+        sdk_log.addFilter(_QuietToolMisuse())
 
 
 def main() -> None:
