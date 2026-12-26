@@ -311,9 +311,14 @@ Found by reading a month of production logs, not by the suite.
   15 min. Still missing: renewal for the 30-day token.
 - **`kb_doctor` failed a healthy server** whenever another session wrote during the run.
   The no-commit guarantee is now measured around the round-trip, under the write lock.
-- **Tool misuse is one INFO line.** The SDK logs anything that is not its own `ToolError`
-  as an unexpected exception; a `KBError` (wrong path, unknown op) is the server teaching
-  the caller. `GitError` stays loud.
+- **`KBError` must stay a `ToolError`.** From mcp 2.x the SDK sends a caller the text of
+  that type only; anything else arrives as "Error executing tool kb_x". So from the
+  November upgrade until 2026-12-26 no session saw why a call was refused, and the first
+  December fix missed it because its test faked the log record. Raise `KBError`, never a
+  bare `ValueError`, from a tool. `GitError` is put back to ERROR in the log.
+- **Tests default to the REAL brain.** `Settings` falls back to `~/.engram/brain`, so a
+  harness test that does not replace `registry` or `current_store` opens the live
+  checkout. Run the suite with `USERPROFILE` set to an empty folder.
 - **mcp 2.4.0.** `skills/` is served over the Skills extension (SEP-2640, Beta) when the
   folder exists, so a skills-aware client needs no synced copy. Not yet a replacement for
   the three copies: confirm a client reads it first. `ENGRAM_ADVERTISE_UI_EXTENSION`

@@ -13,7 +13,11 @@ import pytest
 from engram_server import doctor, scheduler
 from engram_server.config import Settings
 from engram_server.kbstore import KBStore
-from engram_server.errors import GitError, KBError
+from engram_server.errors import GitError
+from tests import transport_harness as th
+
+SDK_LOG = "mcp.server.mcpserver.server"
+
 
 @pytest.fixture
 async def store(settings: Settings) -> KBStore:
@@ -112,21 +116,49 @@ async def test_doctor_still_fails_when_its_own_roundtrip_commits(store, monkeypa
     assert verdict["no-commit"] == "fail"
 
 
-def test_tool_misuse_is_one_info_line_and_git_failures_stay_loud(caplog) -> None:
-    from engram_server.app import _QuietToolMisuse
+@pytest.mark.parametrize("legacy", [True, False], ids=["legacy", "modern"])
+async def test_a_refused_call_tells_the_caller_why(monkeypatch, caplog, store, legacy) -> None:
+    """The message is the point of a KBError. The SDK withholds the text of any exception
+    it does not know, so from mcp 2.x callers saw only "Error executing tool kb_x"."""
+    from engram_server import app
 
-    logger = logging.getLogger("test.quiet-misuse")
-    logger.addFilter(_QuietToolMisuse())
-    with caplog.at_level(logging.INFO, logger=logger.name):
-        for exc in (KBError("No such file: 'x.md'"), GitError("git pull failed")):
-            try:
-                raise exc
-            except KBError:
-                logger.exception("Tool %r raised an unexpected exception", "kb_read")
-    misuse, git = caplog.records
-    assert misuse.levelname == "INFO" and misuse.exc_info is None
-    assert "No such file" in misuse.getMessage() and "kb_read" in misuse.getMessage()
-    assert git.levelname == "ERROR" and git.exc_info is not None
+    async def temp_brain():  # the default store is the machine's real brain checkout
+        return store
+
+    monkeypatch.setattr(app, "current_store", temp_brain)
+    th.authorize(monkeypatch, subject="github:refused", client_id="client-refused")
+    async with th.serve() as url:
+        conn = await th.connect(url, legacy=legacy)
+        try:
+            with caplog.at_level(logging.INFO, logger=SDK_LOG):
+                got = await conn.call_raw("kb_append_log", project="not/an-id", entry="x")
+        finally:
+            await conn.close()
+    assert got.is_error
+    assert "Invalid project id" in got.content[0].text and "kb_projects" in got.content[0].text
+    lines = [r for r in caplog.records if r.name == SDK_LOG and "kb_append_log" in r.getMessage()]
+    assert [r.levelname for r in lines] == ["INFO"] and not lines[0].exc_info
+
+
+async def test_a_git_failure_reaches_the_caller_and_stays_loud_in_the_log(monkeypatch, caplog) -> None:
+    from engram_server import app
+
+    async def broken():
+        raise GitError("git pull failed")
+
+    monkeypatch.setattr(app, "current_store", broken)
+    app._install_sdk_log_filter()
+    th.authorize(monkeypatch, subject="github:refused", client_id="client-refused")
+    async with th.serve() as url:
+        conn = await th.connect(url, legacy=False)
+        try:
+            with caplog.at_level(logging.INFO, logger=SDK_LOG):
+                got = await conn.call_raw("kb_append_log", project="demo", entry="x")
+        finally:
+            await conn.close()
+    assert got.is_error and "git pull failed" in got.content[0].text
+    lines = [r for r in caplog.records if r.name == SDK_LOG and "kb_append_log" in r.getMessage()]
+    assert [r.levelname for r in lines] == ["ERROR"] and lines[0].exc_info
 
 
 def test_a_job_switched_off_does_not_warn(caplog) -> None:
