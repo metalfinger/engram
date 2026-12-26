@@ -3661,7 +3661,7 @@ _HARNESS_CMD = {"claude": "claude", "pi": "pi"}
 def _harness_key(harness: str) -> str:
     key = (harness or "claude").strip().lower()
     if key not in _HARNESS_CMD:
-        raise ValueError(
+        raise KBError(
             f"Unknown harness {harness!r}. Known: {', '.join(sorted(_HARNESS_CMD))}."
         )
     return key
@@ -5063,20 +5063,25 @@ async def http_session_finish(request: Request) -> Response:
 # ------------------------------------------------------------------ entrypoint
 
 
-class _QuietToolMisuse(logging.Filter):
-    """A KBError is the server TEACHING the caller (wrong path, unknown operation) and
-    reaches the client as an ordinary tool error. The SDK only knows its own ToolError
-    as "expected", so each one was logged as an unexpected exception with a 30-line
-    traceback, burying the real ones. Git failures stay loud: those are ours."""
+class _LoudGitFailures(logging.Filter):
+    """The SDK logs a KBError as one INFO line, right for a caller's mistake (wrong path,
+    unknown operation). A GitError is a KBError too, but it is OUR failure: put it back
+    to ERROR, with the traceback. The SDK logs from inside its `except`, so the
+    exception is still current here."""
 
     def filter(self, record: logging.LogRecord) -> bool:
-        exc = record.exc_info[1] if record.exc_info else None
-        if isinstance(exc, KBError) and not isinstance(exc, GitError):
-            tool = record.args[0] if isinstance(record.args, tuple) and record.args else "?"
-            record.msg, record.args = "Tool %r refused: %s", (tool, str(exc)[:300])
-            record.levelno, record.levelname = logging.INFO, "INFO"
-            record.exc_info, record.exc_text = None, None
+        exc = sys.exc_info()[1]
+        cause = exc.__cause__ if exc is not None else None
+        if isinstance(cause, GitError) and record.levelno < logging.ERROR:
+            record.levelno, record.levelname = logging.ERROR, "ERROR"
+            record.exc_info = (type(cause), cause, cause.__traceback__)
         return True
+
+
+def _install_sdk_log_filter() -> None:
+    sdk_log = logging.getLogger("mcp.server.mcpserver.server")
+    if not any(isinstance(f, _LoudGitFailures) for f in sdk_log.filters):
+        sdk_log.addFilter(_LoudGitFailures())
 
 
 def _configure_logging() -> None:
@@ -5089,9 +5094,7 @@ def _configure_logging() -> None:
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
         force=True,
     )
-    sdk_log = logging.getLogger("mcp.server.mcpserver.server")
-    if not any(isinstance(f, _QuietToolMisuse) for f in sdk_log.filters):
-        sdk_log.addFilter(_QuietToolMisuse())
+    _install_sdk_log_filter()
 
 
 def main() -> None:
